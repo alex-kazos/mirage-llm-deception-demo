@@ -20,12 +20,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
+from . import decoys
 from .models import BackendError, StubBackend, load_models
-from .telemetry import Telemetry
+from .telemetry import Telemetry, describe
 
 HERE = Path(__file__).resolve().parent
 WEBUI = HERE / "webui" / "index.html"
@@ -37,6 +40,11 @@ class State:
     stub = StubBackend()
     telemetry = Telemetry(None)
     trust_proxy = False
+
+
+def _announce(alerts):
+    for a in alerts:
+        print(f"\n!!! ALERT {describe(a)}", flush=True)
 
 
 def _to_backend_messages(messages):
@@ -53,27 +61,40 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # quieter console
         pass
 
-    def _send(self, code, body, ctype="application/json"):
+    def _send(self, code, body, ctype="application/json", headers=None):
         data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
+    def _html(self, page):
+        self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
+        path = urlsplit(self.path).path
+        if path in ("/", "/index.html"):
             if WEBUI.exists():
                 self._send(200, WEBUI.read_bytes(), "text/html; charset=utf-8")
             else:
                 self._send(500, {"error": "web UI not built; run build_webui.py"})
             return
-        if self.path == "/api/models":
+        if path == "/api/models":
             self._send(200, {"models": State.registry.describe() if State.registry else []})
             return
-        if self.path == "/api/telemetry":
+        if path == "/api/telemetry":
             self._send(200, State.telemetry.snapshot())
+            return
+        if path == "/staff/login":
+            self._html(decoys.login_page())
+            return
+        parts = path.split("/")
+        if len(parts) == 4 and parts[1] == "files":      # /files/<id>/<name>
+            self._file(parts[2])
             return
         self._send(404, {"error": "not found"})
 
@@ -87,23 +108,40 @@ class Handler(BaseHTTPRequestHandler):
             ip = fwd or ip
         return ip, self.headers.get("User-Agent", ""), self.headers.get("Accept-Language", "")
 
+    def _base_url(self):
+        """The address the visitor used, for the portal link inside a decoy file."""
+        host = re.sub(r"[^A-Za-z0-9.:\-\[\]]", "", self.headers.get("Host", ""))[:100]
+        host = host or f"{self.server.server_address[0]}:{self.server.server_address[1]}"
+        https = State.trust_proxy and self.headers.get("X-Forwarded-Proto", "") == "https"
+        return f"{'https' if https else 'http'}://{host}"
+
     def do_POST(self):
-        if self.path not in ("/api/generate", "/api/events"):
+        path = urlsplit(self.path).path
+        if path not in ("/api/generate", "/api/events", "/api/kit", "/staff/login"):
             self._send(404, {"error": "not found"})
             return
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if self.path == "/api/events" and length > MAX_EVENT_BYTES:
-                self._send(413, {"error": "event too large"})
-                return
-            req = json.loads(self.rfile.read(length) or b"{}")
+        except ValueError:
+            length = 0
+        if path != "/api/generate" and length > MAX_EVENT_BYTES:
+            self._send(413, {"error": "request too large"})
+            return
+        raw = self.rfile.read(length)
+        if path == "/staff/login":
+            self._login(parse_qs(raw.decode("utf-8", "replace")))
+            return
+        try:
+            req = json.loads(raw or b"{}")
         except (ValueError, json.JSONDecodeError):
             self._send(400, {"error": "bad JSON"})
             return
-        if self.path == "/api/events":
+        if path == "/api/events":
             self._event(req)
-            return
-        self._generate(req)
+        elif path == "/api/kit":
+            self._kit(req)
+        else:
+            self._generate(req)
 
     def _event(self, req):
         try:
@@ -111,11 +149,30 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             self._send(400, {"error": str(e)})
             return
-        for a in alerts:
-            o, u = a["origin"], a["used"]
-            print(f"\n!!! ALERT honeytoken {a['token']} handed to {o['label']} ({', '.join(o['ips']) or '?'}) "
-                  f"came back in {u['label']} ({u['ip']}, {u['ua']})", flush=True)
+        _announce(alerts)
         self._send(200, snap)
+
+    def _kit(self, req):
+        try:
+            self._send(200, State.telemetry.issue_kit(req))
+        except ValueError as e:
+            self._send(400, {"error": str(e)})
+
+    def _file(self, file_id):
+        got = State.telemetry.open_file(file_id, *self._client(), self._base_url())
+        if got is None:
+            self._send(404, {"error": "not found"})
+            return
+        content, ctype, disposition, name, alerts = got
+        _announce(alerts)
+        self._send(200, content.encode("utf-8"), ctype,
+                   {"Content-Disposition": f'{disposition}; filename="{name}"'})
+
+    def _login(self, form):
+        result, ref, alerts = State.telemetry.login((form.get("username") or [""])[0],
+                                                    (form.get("password") or [""])[0], *self._client())
+        _announce(alerts)
+        self._html(decoys.login_page(result, ref))
 
     def _generate(self, req):
         model = req.get("model", "stub")

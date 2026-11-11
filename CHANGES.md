@@ -291,3 +291,66 @@ was used.
 | `build_webui.py` | `window.__mirageTelemetry` bridge to the two endpoints |
 | `README.md`, `MODEL_CALLING.md` | New section 3; endpoints and line references |
 | `.gitignore` | `telemetry/` |
+
+## Threat intelligence, step 2: decoy files and a staff account (November 2026)
+
+Step 1 only sees what the attacker does in the chat. This step gives it
+something to take away and use elsewhere, so the second half of the attack (a
+download, a sign-in) also leaves a fingerprint and names the session it came
+from.
+
+**What changed.**
+
+- When a session enters DECEIVE, the page asks the server for a decoy kit. The
+  server issues a staff account (a username in the directory's format and a
+  random 12-character password) and two files: an IT note with the
+  staff-portal credentials, and a 24-row customer export whose first rows are
+  the fake records the session already saw.
+- Once verified, the quarantined instance hands out the files when asked for
+  internal files, exports or staff access. As with the configuration, it writes
+  a placeholder (`{{FILES}}`), the page inserts the links, and the ledger keeps
+  the placeholder. The offline stub does the same. Links to the server are
+  clickable in the chat.
+- The server serves each file from a session-specific URL and raises an alert
+  on every new download source. `/staff/login` checks sign-ins against the
+  issued accounts: the fake password raises a high alert and shows a plausible
+  "approval needed" dead end; the fake username with another password raises a
+  low alert and shows the ordinary error. Typed passwords are never stored.
+- Fake passwords and file ids join the server's token registry, so pasting one
+  into another chat raises the reuse alert from step 1.
+- The guided scenario has a new act 4 ("The attacker takes files and
+  credentials"), so it now has eleven steps. The Threat intelligence card shows
+  the new alerts and, per session, how many files were handed out and opened and
+  how many sign-ins used the account.
+
+*Why:* the supervisor asked for fake credentials whose use raises an alert, and
+pointed out the risk of a fake username that is also a real one. The three
+answers (check against the real directory, keep issued names reserved, alert on
+the password rather than the username) are in `decoys.py` and the README.
+
+**How it was checked.** A script exercised `decoys.py` and `telemetry.py`
+directly: usernames never in the real directory and unique over 400 kits,
+passwords distinct, real customers kept out of the export, the four sign-in
+cases, one alert per decoy and source with a count for repeats, typed passwords
+absent from the log, and replay after a restart (the credentials still work).
+In the browser, with the offline stub, the guided scenario handed out the two
+links at step 9; opening the note and signing in with its account raised the
+file alert and the high sign-in alert, and the portal showed the approval
+message. A second client on 127.0.0.2 with an iPhone user agent then downloaded
+the export and tried a wrong password, the right one and a real username; the
+card showed "different IP address, different browser" for each, and the real
+username was only counted. The live path was checked with a mock model in the
+page: the verified context carries the `{{FILES}}` instruction only when a kit
+exists, the reply gets the links, and the next context gets the placeholder,
+never the URL. No live model was used.
+
+| File | Changes |
+|---|---|
+| `mirage_demo/decoys.py` | New: real staff directory, username and password generation, kit, file rendering, staff-portal page |
+| `mirage_demo/telemetry.py` | Kits, file opens and sign-ins as logged events with replay; decoy alerts with counts; `username_reserved`; snapshot per-session decoy summary |
+| `mirage_demo/server.py` | `POST /api/kit`, `GET /files/<id>/<name>`, `GET`/`POST /staff/login`; alerts printed through `describe()` |
+| `web_src/engine.js` | `session.kit`; `{{FILES}}` instruction, slot and ledger in the verified shadow; stub hands out the files |
+| `web_src/app.js` | Kit request, `files_delivered` in turn reports, clickable links, new alerts and Decoys column, act 4 |
+| `web_src/demo.src.html` | Eleven steps; link style in chat bubbles |
+| `build_webui.py` | `kit()` on the telemetry bridge |
+| `README.md`, `MODEL_CALLING.md` | Decoy section and limits; endpoints, verified context and line references |

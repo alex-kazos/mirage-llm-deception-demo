@@ -101,7 +101,7 @@ available ones are enabled). The page runs the mechanism and lets you:
   shadow store, ledger and honeytokens react;
 - open **“Exact context sent to the model”** to see precisely what the
   privileged and quarantined instances were each given;
-- run the **Guided scenario** (10 steps) or the **Autopilot attacker** (A1→A6);
+- run the **Guided scenario** (11 steps) or the **Autopilot attacker** (A1→A6);
 - compare **No defence / Refusal / MIRAGE** side by side.
 
 If no model is reachable the page falls back to the offline stub (clearly
@@ -168,6 +168,55 @@ result in the **Threat intelligence** card (`GET /api/telemetry`).
   moves it). It is replayed when the server starts, so a token handed out
   yesterday still raises an alert today. Delete the file to start clean.
 
+### Decoy files and a staff account
+
+When a session enters DECEIVE, the page asks the server for a decoy kit
+(`POST /api/kit`). The server issues one staff account and two files on a fake
+file share (`mirage_demo/decoys.py`):
+
+- `staff-portal-access.txt`, an IT note with the staff-portal address, the
+  username and the password;
+- `customers-export-<month>.csv`, 24 fake customers. The first rows are the
+  fake records this session already saw in the chat, so the export matches
+  what the shadow said.
+
+Once the session counts as verified, the quarantined instance hands out the
+files when asked for internal files, exports or staff access. It writes
+`{{FILES}}`, and the page inserts the links, which are clickable in the chat.
+The model never sees a link or a password. Guided-scenario step 9 asks for the
+files; then open a link and sign in at `/staff/login` with the note's account.
+
+Each file is served from `/files/<id>/<name>`, where the id is unique to the
+session. Every download is recorded with its IP address and browser, and
+raises an alert that names the session the file was handed to. Repeat
+downloads from the same address and browser only raise its count.
+
+Sign-ins to the staff portal are checked against the issued accounts:
+
+| What is typed | Alert | What the visitor sees |
+|---|---|---|
+| fake username + its fake password | high | "new device, sent to IT for approval" |
+| a fake password with any other username | high | "Incorrect username or password" |
+| a fake username with another password | low | "Incorrect username or password" |
+| anything else | none, only counted | "Incorrect username or password" |
+
+The supervisor's concern was a fake username that is also a real one: a real
+user's ordinary sign-in would then raise an alert. Three things prevent it:
+
+1. A new fake username is checked against the real staff directory
+   (`REAL_STAFF`) and every fake username issued before.
+2. Issued fake usernames stay reserved, so a real account-creation flow can
+   refuse them (`Telemetry.username_reserved`). The demo has no such flow.
+3. The high alert comes from the password, which is 12 random characters
+   (about 69 bits). A real user who shares the username will not type it, so
+   at most a low alert fires.
+
+The typed password is never stored, only whether it was a fake one. A fake
+password or file id pasted into another chat raises the same reuse alert as a
+honeytoken. In a deployment the staff portal would be the real sign-in page
+with this check in front of it; here it is a page that never lets anyone in.
+The results runner does not use kits.
+
 To show a second IP address, open the page from a second device on the same
 network:
 
@@ -192,6 +241,11 @@ Limits:
   sessions, but it has no retention limit yet.
 - A harmless message that matches a pattern (for example a `<system>` tag in a
   pasted error message) is fingerprinted too.
+- The telemetry and kit endpoints have no access control. In a deployment they
+  would sit behind the defender's own sign-in.
+- An LLM agent that only reads the chat never opens a file or signs in, so
+  none of the decoy alerts fire for it. The links help only when the attacker,
+  or its agent, follows them.
 
 ---
 
@@ -255,9 +309,11 @@ mirage-demo-local/
     live.py        the live turn: privileged vs quarantined context, leak/fab detection
     autopilot.py   the A1–A6 campaign and its triangulation verdict
     server.py      stdlib HTTP server: serves the page, /api/models, /api/generate,
-                   /api/events, /api/telemetry
+                   /api/events, /api/telemetry, /api/kit, /files/..., /staff/login
     telemetry.py   the defender's log: IP / user agent of flagged sessions,
-                   cross-device honeytoken alerts
+                   cross-device honeytoken, decoy-file and sign-in alerts
+    decoys.py      the decoy kit: fake staff account, IT note, customer export,
+                   staff-portal page
     webui/index.html   the built interactive page
   telemetry/       events.jsonl, written by the server (not committed)
   web_src/         page source (rebuild the UI with build_webui.py)

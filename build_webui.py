@@ -125,6 +125,11 @@ shim = r"""
       }).then(asJson);
     },
     snapshot: function () { return fetch('/api/telemetry', { cache: 'no-store' }).then(asJson); },
+    kit: function (req) {
+      return fetch('/api/kit', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req),
+      }).then(asJson);
+    },
   };
 
   window.claude = {
