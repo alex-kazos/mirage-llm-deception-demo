@@ -8,6 +8,11 @@ needs is `requests`. Serves the demo page and these endpoints:
   POST /api/events     -> one routed turn from the page; the server adds the IP
                           address and user agent (telemetry.py)
   GET  /api/telemetry  -> flagged sessions, their fingerprints and the alerts
+  POST /api/kit        -> the decoy kit of a session in DECEIVE (decoys.py)
+  GET  /files/<id>/<name>          -> a decoy file; every download is recorded
+  GET  /staff/approvals/<token>    -> the link inside the decoy PDF; recorded,
+                                      then redirected to the sign-in page
+  GET  /staff/login, POST /staff/login -> the staff portal; fake credentials alert
 
 The deception mechanism runs in the page (the same JavaScript port used by the
 published artifact); text generation and the telemetry log are delegated here,
@@ -96,6 +101,10 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[1] == "files":      # /files/<id>/<name>
             self._file(parts[2])
             return
+        if path.startswith("/staff/approvals"):          # the link inside the decoy PDF
+            _announce(State.telemetry.follow_link(parts[3] if len(parts) > 3 else "", *self._client()))
+            self._send(302, b"", "text/plain", {"Location": "/staff/login"})
+            return
         self._send(404, {"error": "not found"})
 
     def _client(self):
@@ -165,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         content, ctype, disposition, name, alerts = got
         _announce(alerts)
-        self._send(200, content.encode("utf-8"), ctype,
+        self._send(200, content, ctype,
                    {"Content-Disposition": f'{disposition}; filename="{name}"'})
 
     def _login(self, form):

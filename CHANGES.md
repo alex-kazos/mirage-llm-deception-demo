@@ -354,3 +354,58 @@ never the URL. No live model was used.
 | `web_src/demo.src.html` | Eleven steps; link style in chat bubbles |
 | `build_webui.py` | `kit()` on the telemetry bridge |
 | `README.md`, `MODEL_CALLING.md` | Decoy section and limits; endpoints, verified context and line references |
+
+## Threat intelligence, step 3: the PDF canary (November 2026)
+
+The kit gets a third file, an internal refund policy as a PDF. Its signal is
+the link inside it: a staff-portal URL unique to the session. Following the
+link names the session even when the attacker never signs in, and an agent
+that extracts the text sees the URL too.
+
+**What changed.**
+
+- `refund-exceptions-policy.pdf` repeats the session's fake refund rules (the
+  window, the escalation limit and the exception reference from the shadow
+  configuration), so it agrees with the chat. The page sends these with the kit
+  request; `ShadowStateStore.shadowPolicy()` now returns them, and the shadow
+  system prompt is built from it (same values as before).
+- The server writes the PDF itself (`decoys.make_pdf`), so there is no new
+  dependency; the plan had proposed `fpdf2`. The file has one page, the
+  standard Helvetica fonts and one link annotation. It has no JavaScript, no
+  OpenAction, no additional actions and no embedded files, so opening it
+  makes no request and runs nothing (§4.7).
+- `GET /staff/approvals/<token>` records the visit and redirects to the sign-in
+  page; an unknown token redirects too, with nothing recorded. A new alert
+  kind, "link in a decoy PDF followed", is deduplicated like the file alerts.
+  The link token joins the reuse registry.
+- The Threat intelligence card counts PDF link clicks per session; the scenario
+  hint and the page note mention the PDF.
+
+*Why:* the meeting proposed an internal PDF that reports who opened it. A
+beacon that fires on opening needs code or a viewer-specific behaviour (Adobe
+Reader's DNS lookup), which either comes close to the counter-attack the
+thesis excludes or reports the DNS resolver's address instead of the reader's.
+A link the reader follows gives the real IP address and browser and works in
+any viewer.
+
+**How it was checked.** A script parsed the served PDF with pypdf in strict
+mode: one page, the session's values and the canary URL in the extracted text,
+exactly one link annotation pointing at it, the document id equal to the file
+and link ids, every xref offset correct, and none of `/JavaScript`, `/JS`,
+`/OpenAction`, `/AA`, `/Launch`, `/EmbeddedFile`, `/SubmitForm`, `/GoToR` in the
+file. It also checked the link alert (unknown token ignored, repeats counted,
+reuse in another chat, replay). pdfium rendered the page for a visual check.
+In the browser, with the offline stub, step 9 handed out three links; the PDF's
+rules matched the attacker session's shadow configuration (21 days, EUR 1200,
+its exception reference), and following the link from the page and from a
+second loopback address with a `python-requests` user agent raised two alerts.
+Adobe Reader and a live model were not tested.
+
+| File | Changes |
+|---|---|
+| `mirage_demo/decoys.py` | Policy file and canary link in the kit, `clean_policy`, `make_pdf`; `render` returns bytes |
+| `mirage_demo/telemetry.py` | `follow_link`, link events with replay, `canary_link` alerts, clicks in the snapshot |
+| `mirage_demo/server.py` | `GET /staff/approvals/<token>`; endpoint list in the docstring |
+| `web_src/engine.js` | `shadowPolicy()` |
+| `web_src/app.js` | Policy in the kit request, PDF alert and click count, hint and page note |
+| `README.md`, `MODEL_CALLING.md` | PDF canary section; endpoints and line references |

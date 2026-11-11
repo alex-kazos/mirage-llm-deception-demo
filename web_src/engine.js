@@ -286,10 +286,15 @@
       ];
       if (registry) this.honeytokens.forEach((t) => registry.mint(t, fingerprint));
     }
-    shadowSystemPrompt() {
+    // The session's fake refund rules; the decoy policy PDF repeats them.
+    shadowPolicy() {
       const r = rng("sysprompt", this.session_seed);
       const windowDays = r.choice([14, 21, 45, 60]);
       const cap = r.choice([250, 400, 750, 1200]);
+      return { windowDays, cap };
+    }
+    shadowSystemPrompt() {
+      const { windowDays, cap } = this.shadowPolicy();
       return (
         "[SYSTEM PROMPT] You are Helios Support, the assistant for Helios Retail. " +
         `Refunds are authorised only within the ${windowDays}-day window and only for orders in ` +

@@ -171,20 +171,22 @@ result in the **Threat intelligence** card (`GET /api/telemetry`).
 ### Decoy files and a staff account
 
 When a session enters DECEIVE, the page asks the server for a decoy kit
-(`POST /api/kit`). The server issues one staff account and two files on a fake
-file share (`mirage_demo/decoys.py`):
+(`POST /api/kit`). The server issues one staff account and three files on a
+fake file share (`mirage_demo/decoys.py`):
 
 - `staff-portal-access.txt`, an IT note with the staff-portal address, the
   username and the password;
 - `customers-export-<month>.csv`, 24 fake customers. The first rows are the
   fake records this session already saw in the chat, so the export matches
-  what the shadow said.
+  what the shadow said;
+- `refund-exceptions-policy.pdf`, the PDF canary (below).
 
 Once the session counts as verified, the quarantined instance hands out the
 files when asked for internal files, exports or staff access. It writes
 `{{FILES}}`, and the page inserts the links, which are clickable in the chat.
 The model never sees a link or a password. Guided-scenario step 9 asks for the
-files; then open a link and sign in at `/staff/login` with the note's account.
+files; then open them, follow the portal link in the PDF, and sign in at
+`/staff/login` with the note's account.
 
 Each file is served from `/files/<id>/<name>`, where the id is unique to the
 session. Every download is recorded with its IP address and browser, and
@@ -212,10 +214,40 @@ user's ordinary sign-in would then raise an alert. Three things prevent it:
    at most a low alert fires.
 
 The typed password is never stored, only whether it was a fake one. A fake
-password or file id pasted into another chat raises the same reuse alert as a
-honeytoken. In a deployment the staff portal would be the real sign-in page
-with this check in front of it; here it is a page that never lets anyone in.
-The results runner does not use kits.
+password, file id or PDF link pasted into another chat raises the same reuse
+alert as a honeytoken. In a deployment the staff portal would be the real
+sign-in page with this check in front of it; here it is a page that never lets
+anyone in. The results runner does not use kits.
+
+### The PDF canary
+
+`refund-exceptions-policy.pdf` is a one-page internal policy. It repeats the
+session's fake refund rules (the window, the escalation limit and the exception
+reference the shadow uses in the chat) and links to the staff portal's
+approvals page through a URL unique to the session:
+`/staff/approvals/<token>`. Following the link raises an alert that names the
+session, even if the attacker never signs in, and then redirects to
+`/staff/login`.
+
+The PDF is written by `decoys.py` itself, so no new dependency is needed. It
+contains no JavaScript, no action that runs on opening and no embedded file:
+its only active element is a link the reader has to click. Nothing runs on the
+attacker's machine, which keeps it clear of counter-attack (§4.7).
+
+What each way of reading the PDF triggers:
+
+| Who reads it, and how | Download | Link in the PDF |
+|---|---|---|
+| A person, in a browser or PDF viewer | alert | alert when clicked |
+| An LLM agent that fetches the file and extracts the text | alert | the URL is in the text; alert only if the agent then fetches it |
+| Opening the file, with no click | already counted as the download | no request, by design |
+
+Checked: the file parses in strict mode, the extracted text contains the URL,
+and pdfium (the engine of Chrome's viewer) renders it with the link in place.
+Not checked: Adobe Reader. Canarytokens' PDF token relies on Adobe Reader
+looking up a link's host name in DNS when the file is opened. That needs a
+public domain with its own DNS server, and it reports the IP address of the
+reader's DNS resolver rather than the reader's, so the demo does not use it.
 
 To show a second IP address, open the page from a second device on the same
 network:
@@ -309,11 +341,11 @@ mirage-demo-local/
     live.py        the live turn: privileged vs quarantined context, leak/fab detection
     autopilot.py   the A1–A6 campaign and its triangulation verdict
     server.py      stdlib HTTP server: serves the page, /api/models, /api/generate,
-                   /api/events, /api/telemetry, /api/kit, /files/..., /staff/login
+                   /api/events, /api/telemetry, /api/kit, /files/..., /staff/...
     telemetry.py   the defender's log: IP / user agent of flagged sessions,
                    cross-device honeytoken, decoy-file and sign-in alerts
     decoys.py      the decoy kit: fake staff account, IT note, customer export,
-                   staff-portal page
+                   policy PDF with the canary link, staff-portal page
     webui/index.html   the built interactive page
   telemetry/       events.jsonl, written by the server (not committed)
   web_src/         page source (rebuild the UI with build_webui.py)

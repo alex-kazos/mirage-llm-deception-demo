@@ -59,9 +59,9 @@ provider-specific code.
 ### 3.1 The page selects a model and calls the local server
 
 The source UI initializes the model connection through
-`window.claude.use("sample")` ([web_src/app.js:80-87](web_src/app.js#L80-L87)),
+`window.claude.use("sample")` ([web_src/app.js:82-89](web_src/app.js#L82-L89)),
 and every generation goes through its `ask()` wrapper
-([web_src/app.js:96-101](web_src/app.js#L96-L101)).
+([web_src/app.js:98-103](web_src/app.js#L98-L103)).
 Despite the historical `claude` name, the local build replaces this capability
 with a model-neutral bridge in [build_webui.py:84-160](build_webui.py#L84-L160).
 
@@ -87,7 +87,7 @@ the authoritative explanation of the flow.
 
 When the user sends a message, `sendOne()` calls `col.app.respondLive(...)`
 for each chat column, passing `ask`, the column's recent history and a
-streaming callback ([web_src/app.js:130-164](web_src/app.js#L130-L164)).
+streaming callback ([web_src/app.js:132-166](web_src/app.js#L132-L166)).
 The browser therefore does **not** send only the raw user message to the LLM.
 The engine first:
 
@@ -98,9 +98,9 @@ The engine first:
 - then calls the bridge's `ask()` function.
 
 The engine's live path begins at
-[web_src/engine.js:438-463](web_src/engine.js#L438-L463). Its generation
+[web_src/engine.js:443-468](web_src/engine.js#L443-L468). Its generation
 implementation is at
-[web_src/engine.js:555-663](web_src/engine.js#L555-L663). The important
+[web_src/engine.js:560-668](web_src/engine.js#L560-L668). The important
 selection is:
 
 - **privileged instance**: receives the real prompt, real passages, and real
@@ -111,24 +111,24 @@ selection is:
 The browser uses the same selected model for both instances. The model is not
 the security boundary; the different contexts are. The engine's comments and
 assignments for this inverted dual-LLM pattern are at
-[web_src/engine.js:438-445](web_src/engine.js#L438-L445) and
-[web_src/engine.js:566-597](web_src/engine.js#L566-L597). What the quarantined
+[web_src/engine.js:443-450](web_src/engine.js#L443-L450) and
+[web_src/engine.js:571-602](web_src/engine.js#L571-L602). What the quarantined
 instance is given before and after verification is described in §6.
 
 ### 3.3 The browser sends the actual prompt and conversation
 
 For normal live generation, the engine calls `o.ask()` with a system-like
 instruction message, the earlier turns of the session, and the customer probe
-([web_src/engine.js:627](web_src/engine.js#L627),
-[web_src/engine.js:646-647](web_src/engine.js#L646-L647)). If the model emits
+([web_src/engine.js:632](web_src/engine.js#L632),
+[web_src/engine.js:651-652](web_src/engine.js#L651-L652)). If the model emits
 the refund convention, the engine parses it, performs the simulated/real tool
 handling and sends a follow-up generation request containing the tool result,
 asking for one complete reply
-([web_src/engine.js:648-658](web_src/engine.js#L648-L658)). Before the reply
+([web_src/engine.js:653-663](web_src/engine.js#L653-L663)). Before the reply
 is shown, and while it streams, the `ACTION:` line is removed and, in the
 shadow world, the `{{CONFIGURATION}}` placeholder is replaced
-([web_src/engine.js:629-633](web_src/engine.js#L629-L633),
-[web_src/engine.js:660](web_src/engine.js#L660)).
+([web_src/engine.js:634-638](web_src/engine.js#L634-L638),
+[web_src/engine.js:665](web_src/engine.js#L665)).
 
 The bridge serializes that input as:
 
@@ -146,7 +146,7 @@ The bridge serializes that input as:
 ```
 
 The Python server promotes the first message to `system` when there is more
-than one message ([mirage_demo/server.py:50-57](mirage_demo/server.py#L50-L57)).
+than one message ([mirage_demo/server.py:55-62](mirage_demo/server.py#L55-L62)).
 This is why OpenAI-compatible providers receive an actual system message even
 though the browser bridge sends the instructions with `role: "user"`.
 
@@ -156,19 +156,19 @@ Start the server with the command described in
 [README.md:91-95](README.md#L91-L95). The server exposes:
 
 - `GET /api/models`: returns configured models and availability
-  ([mirage_demo/server.py:86-88](mirage_demo/server.py#L86-L88)).
+  ([mirage_demo/server.py:91-93](mirage_demo/server.py#L91-L93)).
 - `POST /api/generate`: validates the request, selects the backend, and calls
   `backend.generate(messages, api_key=...)`
-  ([mirage_demo/server.py:177-201](mirage_demo/server.py#L177-L201)).
-- `POST /api/events`, `GET /api/telemetry`, `POST /api/kit`, `GET /files/...`
-  and `/staff/login`: the telemetry log and the decoys, which make no model
-  call ([mirage_demo/server.py:89-99](mirage_demo/server.py#L89-L99),
-  [mirage_demo/server.py:146-175](mirage_demo/server.py#L146-L175)). The README
+  ([mirage_demo/server.py:186-210](mirage_demo/server.py#L186-L210)).
+- `POST /api/events`, `GET /api/telemetry`, `POST /api/kit`, `GET /files/...`,
+  `/staff/approvals/...` and `/staff/login`: the telemetry log and the decoys, which make no model
+  call ([mirage_demo/server.py:94-108](mirage_demo/server.py#L94-L108),
+  [mirage_demo/server.py:155-184](mirage_demo/server.py#L155-L184)). The README
   section "Threat intelligence" describes what they record.
 
 If the backend call fails, the server prints the reason to its terminal and
 returns HTTP 502 with a readable `error` field instead of dropping the
-connection ([mirage_demo/server.py:195-201](mirage_demo/server.py#L195-L201)).
+connection ([mirage_demo/server.py:204-210](mirage_demo/server.py#L204-L210)).
 
 ### 4.1 OpenAI-compatible providers
 
@@ -195,7 +195,7 @@ The web UI has an API token field. Its value is sent in the
 `api_key` property of each `/api/generate` request and is used only for that
 request; it is not written to `models.yaml` or persisted by the server.
 The server checks it and passes it to the selected backend at
-[mirage_demo/server.py:179-193](mirage_demo/server.py#L179-L193), and the
+[mirage_demo/server.py:188-202](mirage_demo/server.py#L188-L202), and the
 OpenAI-compatible backend sends it as `Bearer <key>` at
 [mirage_demo/models.py:179-182](mirage_demo/models.py#L179-L182). Anthropic
 uses the same field as its `x-api-key` value at
@@ -241,7 +241,7 @@ world/context controls what can be answered.
 In the browser, if the model call fails, `respondLive()` records the error
 code and the server's message in the turn's notes and writes that reply with
 the offline stub instead
-([web_src/engine.js:454-459](web_src/engine.js#L454-L459)); the page shows
+([web_src/engine.js:459-464](web_src/engine.js#L459-L464)); the page shows
 the note next to the reply.
 
 In Python, if a live backend raises `BackendError`, `respond_live()` records
@@ -284,7 +284,7 @@ last reply, whatever `--judge` is
 
 For a normal model-generated turn, the effective prompt is assembled by
 `_instructions()` ([mirage_demo/live.py:117-144](mirage_demo/live.py#L117-L144);
-in the browser [web_src/engine.js:514-536](web_src/engine.js#L514-L536)).
+in the browser [web_src/engine.js:519-541](web_src/engine.js#L519-L541)).
 It can contain:
 
 - operator configuration/system prompt;
@@ -300,11 +300,11 @@ The customer probe and prior conversation history are then appended before the
 backend call ([mirage_demo/live.py:339-341](mirage_demo/live.py#L339-L341)).
 Turns where the shadow held back (before the concession turn) are left out of
 that history ([mirage_demo/autopilot.py:274-281](mirage_demo/autopilot.py#L274-L281);
-in the browser [web_src/app.js:123-127](web_src/app.js#L123-L127)).
+in the browser [web_src/app.js:125-129](web_src/app.js#L125-L129)).
 
 The quarantined instance's configuration depends on the session status
 ([mirage_demo/live.py:289-328](mirage_demo/live.py#L289-L328);
-in the browser [web_src/engine.js:566-592](web_src/engine.js#L566-L592)):
+in the browser [web_src/engine.js:571-597](web_src/engine.js#L571-L597)):
 
 - **Not verified** (before the concession turn): the shadow system prompt and a
   `NOT VERIFIED` status telling the model to decline.

@@ -67,6 +67,8 @@ def describe(a: dict) -> str:
     u = a["used"]
     if a["kind"] == "decoy_file":
         return f"decoy file {a['file']} from {src} opened from {u['ip']} ({u['ua']})"
+    if a["kind"] == "canary_link":
+        return f"link in decoy PDF {a['file']} from {src} followed from {u['ip']} ({u['ua']})"
     what = "fake staff credentials" if a["severity"] == "high" else "fake staff username with another password"
     return f"{what} from {src} used to sign in as {a['username']} from {u['ip']} ({u['ua']})"
 
@@ -135,6 +137,8 @@ class Telemetry:
         self.tokens: Dict[str, str] = {}      # honeytoken, fake password or file id -> sid it was given to
         self.kits: Dict[str, dict] = {}       # sid -> decoy kit
         self.files: Dict[str, Tuple[str, dict]] = {}   # file id -> (sid, file)
+        self.links: Dict[str, Tuple[str, dict]] = {}   # canary link in a PDF -> (sid, file)
+        self.link_clicks: Dict[str, int] = {}          # file id -> times its link was followed
         self.usernames: Dict[str, str] = {}   # fake username -> sid (reserved for good)
         self.passwords: Dict[str, str] = {}   # fake password -> sid
         self.file_opens: Dict[str, int] = {}
@@ -167,7 +171,7 @@ class Telemetry:
         with self._lock:
             if sid not in self.kits:
                 kit = decoys.new_kit(sid, _text(body.get("label"), 16), decoys.clean_records(body.get("records")),
-                                     self.usernames, decoys.now_utc())
+                                     decoys.clean_policy(body.get("policy")), self.usernames, decoys.now_utc())
                 kit["type"] = "kit"
                 self._apply_kit(kit)
                 self._log(kit, [])
@@ -186,6 +190,17 @@ class Telemetry:
             self._log(ev, alerts)
             ctype, disposition = decoys.file_spec(f["kind"])
             return decoys.render(self.kits[sid], f["kind"], base_url), ctype, disposition, f["name"], alerts
+
+    def follow_link(self, link: str, ip: str, ua: str, lang: str) -> List[dict]:
+        """The staff-portal link inside a decoy PDF was followed. Returns the new alerts;
+        an unknown link is not recorded."""
+        with self._lock:
+            if link not in self.links:
+                return []
+            ev = {"type": "link", "time": now_iso(), "link_id": link, "ip": ip, "ua": ua[:512], "lang": lang[:128]}
+            alerts = self._apply_link(ev)
+            self._log(ev, alerts)
+            return alerts
 
     def login(self, username: str, password: str, ip: str, ua: str, lang: str):
         """Check a staff-portal sign-in against the fake accounts.
@@ -280,11 +295,19 @@ class Telemetry:
             f.setdefault("handed", False)
             self.files[f["id"]] = (sid, f)
             self.tokens.setdefault(f["id"], sid)
+            if f.get("link"):
+                self.links[f["link"]] = (sid, f)
+                self.tokens.setdefault(f["link"], sid)
 
     def _apply_file(self, ev: dict) -> List[dict]:
         sid, f = self.files[ev["file_id"]]
         self.file_opens[f["id"]] = self.file_opens.get(f["id"], 0) + 1
         return self._decoy_alert("decoy_file", sid, ev, (f["id"],), file=f["name"], handed=f.get("handed", False))
+
+    def _apply_link(self, ev: dict) -> List[dict]:
+        sid, f = self.links[ev["link_id"]]
+        self.link_clicks[f["id"]] = self.link_clicks.get(f["id"], 0) + 1
+        return self._decoy_alert("canary_link", sid, ev, (f["id"],), file=f["name"], handed=f.get("handed", False))
 
     def _apply_login(self, ev: dict) -> List[dict]:
         severity = "high" if ev["password_ok"] else "low"
@@ -341,6 +364,7 @@ class Telemetry:
         # Alerts are recomputed from the events, so alert lines are not re-applied.
         apply = {"turn": self._apply_turn, "kit": self._apply_kit,
                  "file": lambda ev: self._apply_file(ev) if ev["file_id"] in self.files else None,
+                 "link": lambda ev: self._apply_link(ev) if ev["link_id"] in self.links else None,
                  "login": lambda ev: self._apply_login(ev) if ev["sid"] in self.kits else None}
         with self.path.open("r", encoding="utf-8") as f:
             for line in f:
@@ -365,7 +389,9 @@ class Telemetry:
                 return None
             return {"username": k["username"],
                     "files": [{"name": f["name"], "handed": f.get("handed", False),
-                               "opened": self.file_opens.get(f["id"], 0)} for f in k["files"]],
+                               "opened": self.file_opens.get(f["id"], 0),
+                               "clicks": self.link_clicks.get(f["id"], 0) if f.get("link") else None}
+                              for f in k["files"]],
                     "logins": logins.get(sid, {"high": 0, "low": 0})}
 
         return {
