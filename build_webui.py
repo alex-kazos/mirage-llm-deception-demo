@@ -115,6 +115,18 @@ shim = r"""
     return d.text || '';
   }
 
+  /* Telemetry: the page reports each routed turn; the server adds the IP
+     address and user agent and keeps the cross-device honeytoken registry. */
+  var asJson = function (r) { return r.ok ? r.json() : null; };
+  window.__mirageTelemetry = {
+    send: function (ev) {
+      return fetch('/api/events', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ev),
+      }).then(asJson);
+    },
+    snapshot: function () { return fetch('/api/telemetry', { cache: 'no-store' }).then(asJson); },
+  };
+
   window.claude = {
     use: async function (name) {
       if (name !== 'sample') return null;

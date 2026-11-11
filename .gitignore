@@ -22,6 +22,7 @@ dist/
 # Demo outputs
 results/
 *.log
+telemetry/
 
 # Local configuration and secrets
 .env

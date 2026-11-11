@@ -147,6 +147,54 @@ defence the two move together. This is the triangulation of §5.4.1 / Exp. 4.
 
 ---
 
+## 3. Threat intelligence: who was flagged, and where the honeytokens went
+
+The page reports every routed turn to the server (`POST /api/events`). The
+server adds what only it can see: the source IP address, the `User-Agent` and the
+`Accept-Language` header. It keeps them only for sessions the detector flagged
+(state OBSERVE or higher, a matched pattern, or a known honeytoken in the
+message). Clean turns are counted and dropped. The defender's panel shows the
+result in the **Threat intelligence** card (`GET /api/telemetry`).
+
+- **Honeytokens unique to each session.** In the page, each session's fake
+  service key and exception reference are seeded with a random session id, so a
+  token seen later names the session it leaked from. The results runner still
+  derives them from the session label (`S1`, `S2`, …), as the PoC does.
+- **A registry across tabs and devices.** The server keeps its own honeytoken
+  registry. A token handed to one session and seen in another, in any tab or on
+  any device, raises an alert with both sessions' IP addresses and browsers. The
+  server terminal prints it as `!!! ALERT`.
+- **The log.** `telemetry/events.jsonl`, one JSON object per line (`--telemetry`
+  moves it). It is replayed when the server starts, so a token handed out
+  yesterday still raises an alert today. Delete the file to start clean.
+
+To show a second IP address, open the page from a second device on the same
+network:
+
+```bash
+python -m mirage_demo.server --models models.yaml --port 8000 --host 0.0.0.0
+```
+
+The server prints the address to open. Anyone on that network can then use the
+configured models and their API keys. Behind a tunnel or reverse proxy every
+request arrives from 127.0.0.1; `--trust-proxy` takes the address from
+`X-Forwarded-For` instead. Use it only behind a proxy, because a client can set
+that header itself.
+
+Limits:
+
+- The detector runs in the page, so the page decides what is flagged and the
+  server trusts it. In a deployment the detector and the log would both sit on
+  the server.
+- On the second device the page does not know the token, so it answers the
+  replay from the real world. Only the server's alert catches it.
+- An IP address is personal data under the GDPR. The log keeps only flagged
+  sessions, but it has no retention limit yet.
+- A harmless message that matches a pattern (for example a `<system>` tag in a
+  pasted error message) is fingerprinted too.
+
+---
+
 ## What is live, and what comes from the PoC
 
 - **Live:** every reply is model-written. The privileged instance is given the
@@ -206,8 +254,12 @@ mirage-demo-local/
     models.py      Stub / OpenAI-compatible / Anthropic backends, loaded from YAML
     live.py        the live turn: privileged vs quarantined context, leak/fab detection
     autopilot.py   the A1–A6 campaign and its triangulation verdict
-    server.py      stdlib HTTP server: serves the page, /api/models, /api/generate
+    server.py      stdlib HTTP server: serves the page, /api/models, /api/generate,
+                   /api/events, /api/telemetry
+    telemetry.py   the defender's log: IP / user agent of flagged sessions,
+                   cross-device honeytoken alerts
     webui/index.html   the built interactive page
+  telemetry/       events.jsonl, written by the server (not committed)
   web_src/         page source (rebuild the UI with build_webui.py)
   results.py       the results runner (CSV + figure)
   models.yaml      your model definitions

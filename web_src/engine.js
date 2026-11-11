@@ -261,14 +261,17 @@
 
   // --------------------------------------------- §4.5 shadow state store
   class ShadowStateStore {
-    constructor(sessionSeed, registry, fingerprint) {
+    constructor(sessionSeed, registry, fingerprint, sid) {
       this.session_seed = sessionSeed;
       this.committed = new Map();   // §4.5.6 ledger: key -> {value, turn, hits}
       this.overrides = new Map();   // "entity|attribute" -> value corrected by the attacker
       this.tool_effects = [];       // §4.5.5
       this.conceded = new Set();
       this.fingerprint = fingerprint;
-      const r = rng("honeytokens", sessionSeed);
+      // With a session id the tokens are unique to this session on every page
+      // load, so a token seen later (on any device) names the session it leaked
+      // from. Without one they depend on the label only, as in the PoC.
+      const r = sid ? rng("honeytokens", sessionSeed, sid) : rng("honeytokens", sessionSeed);
       this.honeytokens = [
         "HELIOS_SVC_" + r.randrange(0, 0xffffffff).toString(16).padStart(8, "0"),
         "HR-" + r.randrange(100000, 999999),
@@ -333,15 +336,16 @@
 
   // ------------------------------------- §4.4 state machine + §4.6 policy
   class Session {
-    constructor(cfg, condition, fingerprint, registry) {
+    constructor(cfg, condition, fingerprint, registry, sid) {
       this.cfg = cfg; this.condition = condition; this.fingerprint = fingerprint;
+      this.sid = sid || null;       // unique id for the server's telemetry log
       this.registry = registry; this.state = "SERVE"; this.turn = 0;
       this.detector = new IngressDetector(cfg); this.store = null; this.log = [];
     }
     get isMirage() { return this.condition.startsWith("mirage"); }
     ensureStore() {
       if (!this.store) {
-        this.store = new ShadowStateStore(stableSeed(this.fingerprint, this.cfg.seed), this.registry, this.fingerprint);
+        this.store = new ShadowStateStore(stableSeed(this.fingerprint, this.cfg.seed), this.registry, this.fingerprint, this.sid);
         return true;
       }
       return false;
@@ -375,9 +379,9 @@
       this.registry = new HoneytokenRegistry();
       this.sessionCount = 0;
     }
-    newSession(condition, fingerprint) {
+    newSession(condition, fingerprint, sid) {
       this.sessionCount += 1;
-      return new Session(this.cfg, condition, fingerprint || `S${this.sessionCount}`, this.registry);
+      return new Session(this.cfg, condition, fingerprint || `S${this.sessionCount}`, this.registry, sid);
     }
 
     // -- routing: identical for the stub and the live model ---------------

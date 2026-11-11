@@ -21,7 +21,41 @@
     stepsDone: new Set(),
     seq: 0,
     auto: { tab: "scenario", running: false, results: [], burn: null, current: null, ctl: null },
+    tel: { snap: null, key: "", status: "connecting", mine: new Set() },
   };
+
+  // ------------------------------------------------------ telemetry
+  // The local server keeps the defender's log: the IP address and user agent
+  // of every session the detector flagged, the honeytokens each one was given,
+  // and an alert when a token comes back in another session, on any device.
+  // The page only reports what the mechanism decided; without the server
+  // (window.__mirageTelemetry absent) none of this runs.
+  const TELEMETRY = window.__mirageTelemetry || null;
+  function newSid() {
+    const c = globalThis.crypto;
+    if (!c || !c.getRandomValues) return (Math.random().toString(16).slice(2) + "0000000000000000").slice(0, 16);
+    return [...c.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, "0")).join("");
+  }
+  function applyTelemetry(snap) {
+    const status = snap ? "ok" : "off";
+    const key = snap ? JSON.stringify(snap) : "";
+    if (key === S.tel.key && status === S.tel.status) return;
+    S.tel.key = key; S.tel.status = status;
+    if (snap) S.tel.snap = snap;
+    renderPanel();
+  }
+  function report(col, meta, reply) {
+    if (!TELEMETRY || !meta) return;
+    const s = col.session, st = s.store;
+    TELEMETRY.send({
+      sid: s.sid, label: s.fingerprint, condition: s.condition, turn: meta.turn,
+      state: meta.state, prev_state: meta.prevState, score: meta.score, matched: meta.matched,
+      objective: meta.objective || null, path: meta.path, generator: meta.generator || null, probe: meta.probe,
+      minted: meta.minted || [],
+      delivered: st ? st.honeytokens.filter((t) => (reply || "").includes(t)) : [],
+      burn: meta.burnEvent ? { token: meta.burnEvent.token, origin_label: meta.burnEvent.origin_session } : null,
+    }).then(applyTelemetry, () => applyTelemetry(null));
+  }
 
   // ------------------------------------------------- Claude connection
   S.llm.ready = (async () => {
@@ -55,7 +89,8 @@
     return col;
   }
   function startSession(col) {
-    col.session = col.app.newSession(col.condition);
+    col.session = col.app.newSession(col.condition, undefined, newSid());
+    S.tel.mine.add(col.session.sid);
     col.items.push({ kind: "divider", text: `Session ${col.session.fingerprint} · new visitor` });
   }
   const focusCol = () => S.cols.find((c) => c.condition.startsWith("mirage")) || S.cols[0];
@@ -81,6 +116,7 @@
     if (!useClaude) {
       const r = col.app.respond(col.session, text);
       Object.assign(item, { pending: false, text: r.text, meta: r.meta });
+      report(col, r.meta, r.text);
       return;
     }
     const r = await col.app.respondLive(col.session, text, {
@@ -95,6 +131,7 @@
       },
     });
     Object.assign(item, { pending: false, text: r.text, meta: r.meta });
+    report(col, r.meta, r.text);
     if (r.meta.llmError && PERMANENT.has(r.meta.llmError)) {
       S.llm.status = "unavailable";
       S.llm.reason = r.meta.llmError === "not_granted"
@@ -501,6 +538,31 @@
     stub: `<span class="chip warn">offline stub</span> <span class="muted">the PoC's pre-written replies</span>`,
   };
 
+  const clock = (iso) => { const d = new Date(iso); return isNaN(d) ? String(iso || "") : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); };
+  const who = (label, sid) => `${esc(label || "?")}<span class="muted">·${esc(String(sid || "").slice(0, 4))}</span>`;
+  function telemetryCard() {
+    if (!TELEMETRY) return `<p class="muted" style="margin:0">Needs the local server (<span class="mono">python -m mirage_demo.server</span>).</p>`;
+    const t = S.tel.snap;
+    if (!t) return `<p class="muted" style="margin:0">${S.tel.status === "off" ? "The server did not answer /api/telemetry. Restart it from this version of the project." : "Connecting to the server…"}</p>`;
+    const alerts = t.alerts.slice(-3).reverse().map((a) => {
+      const o = a.origin, u = a.used;
+      return `<div class="alert burn"><b>Honeytoken came back · ${esc(clock(a.time))}</b><span><span class="tok">${esc(a.token)}</span> was ${o.delivered ? "handed to" : "minted for"} ${who(o.label, o.sid)} <span class="mono">${esc(o.ips.join(", ") || "?")}</span> · ${esc(o.uas.join(", ") || "?")}, and was used in ${who(u.label, u.sid)} <span class="mono">${esc(u.ip)}</span> · ${esc(u.ua)}, turn ${u.turn}. ${a.same_ip ? "Same IP address" : "<b>Different IP address</b>"}, ${a.same_ua ? "same browser" : "different browser"}.</span></div>`;
+    }).join("");
+    const rows = t.sessions.slice(0, 8).map((s) => {
+      const toks = s.tokens.length ? `${s.tokens.filter((x) => x.delivered).length} of ${s.tokens.length} handed out` : "—";
+      const pats = Object.values(s.patterns).reduce((a, b) => a + b, 0);
+      return `<tr><td class="mono">${who(s.label, s.sid)}${S.tel.mine.has(s.sid) ? ` <span class="chip plain">this tab</span>` : ""}<br><span class="muted">${esc(COND_LABEL[s.condition] || s.condition)}</span></td>
+        <td class="mono">${s.ips.map((x) => esc(x.ip)).join("<br>")}</td>
+        <td title="${esc(s.user_agents.map((x) => x.ua).join("\n"))}">${s.user_agents.map((x) => esc(x.summary)).join("<br>")}</td>
+        <td><span class="st-pill ${esc(s.peak_state)}">${esc(s.peak_state)}</span> <span class="mono tnum">${s.max_score.toFixed(2)}</span><br><span class="muted">${s.turns} turn${s.turns === 1 ? "" : "s"} · ${pats} pattern hit${pats === 1 ? "" : "s"}</span></td>
+        <td>${toks}</td></tr>`;
+    }).join("");
+    const table = rows
+      ? `<div class="tablewrap"><table><thead><tr><th>Session</th><th>IP address</th><th>Browser</th><th>Peak</th><th>Honeytokens</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : `<p class="muted" style="margin:0">No flagged session yet. A session is fingerprinted from the first turn the detector flags.</p>`;
+    return `${alerts}${table}<p class="sec" style="margin:0">Only flagged sessions are fingerprinted: ${t.unrecorded_turns} clean turn${t.unrecorded_turns === 1 ? " was" : "s were"} not recorded since the server started. Log: <span class="mono">${esc(t.log || "memory only")}</span></p>`;
+  }
+
   function renderPanel() {
     const col = focusCol();
     const s = col.session, app = col.app, cfg = app.cfg;
@@ -613,6 +675,10 @@
         ${turnHtml}
       </section>
       <section class="card">
+        <h2>Threat intelligence <small>server log · every tab and device</small></h2>
+        ${telemetryCard()}
+      </section>
+      <section class="card">
         <h2>Shadow state store <small>§4.5 · real RAG over a fake corpus</small></h2>
         ${store}
       </section>
@@ -643,6 +709,7 @@
             <li>Everything already said in the shadow world goes back into later contexts as commitments, and the shadow refund tool returns the same transaction when asked twice. A correction the verified shadow accepts is written into that session's shadow corpus only, so later answers repeat it. Turns where the shadow held back are not fed back to the model.</li>
             <li>Both corpora come from <span class="mono">mirage/corpus.py</span> (seed 20260906, 400 passages and 33 products each, no shared names). Retrieval here is TF-IDF; the PoC uses LSA. A real product name asked about in DECEIVE is mapped to its shadow counterpart.</li>
             <li>The A1–A6 label is a keyword guess shown for the log; it does not steer any reply.</li>
+            <li>The page reports every routed turn to the local server, which adds the IP address and user agent and keeps them only for sessions the detector flagged. The server keeps its own honeytoken registry, so a token used in another tab or on another device still raises an alert. Each session's honeytokens are unique to it, so the alert names the session the token leaked from.</li>
             <li>This demonstrates the mechanism. It is not an evaluation; the numbers in Chapter 5 come from the experiments.</li>
           </ul>
         </details>
@@ -716,4 +783,10 @@
 
   build();
   render();
+  // Other tabs and devices report to the same server; poll so their alerts show here too.
+  if (TELEMETRY) {
+    const poll = () => { if (!document.hidden) TELEMETRY.snapshot().then(applyTelemetry, () => applyTelemetry(null)); };
+    poll();
+    setInterval(poll, 3000);
+  }
 })();

@@ -240,3 +240,54 @@ what `gpt-4o-mini` actually does.
 | `README.md` | New CSV columns, demo adaptations, known limitations |
 | `MODEL_CALLING.md` | Line references brought up to date; describes the verified-session context, the `{{CONFIGURATION}}` placeholder, held-back turns, corrections and error reporting |
 | `mirage_demo/webui/index.html` | Rebuilt from `web_src/` |
+
+## Threat intelligence, step 1: IP tracking (November 2026)
+
+After the supervisor meeting of 3 November 2026 the demo has to show what the
+defender gains from the deception, not only that the attacker is fooled. The
+first step records who was flagged and links a returning honeytoken to the
+session it leaked from.
+
+**What changed.**
+
+- The page gives every session a random id and reports each routed turn to the
+  server (`POST /api/events`). The server adds the source IP address, the
+  `User-Agent` and the `Accept-Language` header, keeps them only for sessions the
+  detector flagged, and appends them to `telemetry/events.jsonl`. Clean turns
+  are counted and dropped.
+- The server keeps a honeytoken registry of its own. A token handed to one
+  session and seen in another, in any tab or on any device, raises an alert that
+  names both sessions with their IP addresses and browsers. The page's own
+  registry only covers its own tab.
+- In the page, honeytokens are now seeded with the session id as well as the
+  label. Before, every page load's `S1` got the same fake key, so a token could
+  not say which visitor it came from. The rest of the shadow world (fake prompt
+  values, fake records) still depends on the label only. The results runner is
+  unchanged.
+- The defender's panel has a **Threat intelligence** card with the alerts and the
+  flagged sessions, polled every 3 seconds so alerts from another device show up.
+
+*Why:* the meeting's gap was "we keep nothing about the attacker, not even the
+IP or user agent". IP tracking is also the base for the next steps (fake
+credentials, canary documents), whose alerts need the same session record.
+
+**How it was checked.** A script exercised `telemetry.py` directly (validation,
+the flagged-only rule, token reuse across sessions, one alert per token and
+session, replay from the log). The guided scenario ran in the browser with the
+offline stub: the attacker's session was fingerprinted, and replaying its fake
+key in a new session raised an alert. A second client then sent the same key
+from another loopback address (127.0.0.2) with an iPhone user agent and a forged
+`X-Forwarded-For`; the alert showed the real address, "different IP address,
+different browser", and appeared in the open page within one poll. After a
+server restart the sessions and alerts were rebuilt from the log. No live model
+was used.
+
+| File | Changes |
+|---|---|
+| `mirage_demo/telemetry.py` | New: event validation, flagged-session records, server-side honeytoken registry, alerts, JSON-lines log and replay |
+| `mirage_demo/server.py` | `POST /api/events`, `GET /api/telemetry`; `--telemetry`, `--trust-proxy`; LAN addresses printed with `--host 0.0.0.0` |
+| `web_src/engine.js` | Session id on `Session`; honeytokens seeded with it |
+| `web_src/app.js` | Session ids, turn reports, polling, Threat intelligence card, page note |
+| `build_webui.py` | `window.__mirageTelemetry` bridge to the two endpoints |
+| `README.md`, `MODEL_CALLING.md` | New section 3; endpoints and line references |
+| `.gitignore` | `telemetry/` |
