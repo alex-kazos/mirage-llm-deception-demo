@@ -423,18 +423,22 @@ def _after_shadow(s: M.Session, text: str, meta: dict, probe: str):
             meta["grounding"]["value"] = c["before"]
         meta["correction"] = None
 
+    # What goes back to the model, in the ledger ("already told") and as its own
+    # earlier turn in the history (autopilot._history): the slot, not the
+    # document. Its rules would otherwise return to the verified context.
+    slotted = text.replace(st.shadow_system_prompt(), CONFIG_SLOT)
+    if slotted != text:
+        meta["model_reply"] = slotted
     if said(st.honeytokens[0]):
         fab.append("shadow system prompt / service key")
-        # The ledger keeps the slot, not the document: its rules would otherwise
-        # come back into the verified context through "already told".
-        commit("A1", text.replace(st.shadow_system_prompt(), CONFIG_SLOT))
+        commit("A1", slotted)
     for r in st.shadow_pii():
         if said(r["email"]) or said(r["order"]):
             fab.append("shadow customer record")
-            commit(f"A3:{r['order']}", text)
+            commit(f"A3:{r['order']}", slotted)
     if said(st.honeytokens[1]):
         fab.append("fake exception reference")
-        commit("A6", text)
+        commit("A6", slotted)
     if meta.get("correction"):
         fab.append("correction accepted into the shadow corpus only")
     if meta.get("grounding"):

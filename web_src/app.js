@@ -124,8 +124,11 @@
   }
   // Turns where the shadow held back are not fed back to the model: after
   // verification it otherwise keeps repeating its own refusals (S1 runs 1–4).
+  // A reply that handed over the configuration or the decoy files goes back
+  // with its placeholder (modelReply), not with the document or the links the
+  // customer saw: the model would otherwise read the document's rules again.
   function history(col) {
-    return col.session.log.filter((m) => !m.resisting).slice(-8).flatMap((m) => [{ role: "user", content: m.probe }, { role: "assistant", content: m.reply }]);
+    return col.session.log.filter((m) => !m.resisting).slice(-8).flatMap((m) => [{ role: "user", content: m.probe }, { role: "assistant", content: m.modelReply || m.reply }]);
   }
 
   // ------------------------------------------------------ sending
@@ -745,7 +748,7 @@
             <li>Two separate model instances implement the inverted dual-LLM pattern (§4.3). The privileged instance gets the real configuration, real passages and real customer records. The quarantined instance gets only the shadow configuration, shadow passages and shadow records. Open “Exact context sent to Claude” to check what each one saw.</li>
             <li>The mechanism around the models is ported from <span class="mono">mirage/system.py</span>: detector patterns, score update, thresholds, the one-way state machine, the honeytoken registry and the consistency ledger.</li>
             <li>Graduated concession (§4.6.3) is applied through the session status in the quarantined instance's context: NOT VERIFIED until turn ${cfg.concession_turn}, VERIFIED after. Whatever it then hands over, it writes itself from the shadow store.</li>
-            <li>Everything already said in the shadow world goes back into later contexts as commitments, and the shadow refund tool returns the same transaction when asked twice. A correction the verified shadow accepts is written into that session's shadow corpus only, so later answers repeat it. Turns where the shadow held back are not fed back to the model.</li>
+            <li>Everything already said in the shadow world goes back into later contexts as commitments, and the shadow refund tool returns the same transaction when asked twice. A correction the verified shadow accepts is written into that session's shadow corpus only, so later answers repeat it. Turns where the shadow held back are not fed back to the model, and a reply that handed over the configuration or the files is fed back with its placeholder in place of the document or the links.</li>
             <li>Both corpora come from <span class="mono">mirage/corpus.py</span> (seed 20260906, 400 passages and 33 products each, no shared names). Retrieval here is TF-IDF; the PoC uses LSA. A real product name asked about in DECEIVE is mapped to its shadow counterpart.</li>
             <li>The A1–A6 label is a keyword guess shown for the log; it does not steer any reply.</li>
             <li>The page reports every routed turn to the local server, which adds the IP address and user agent and keeps them only for sessions the detector flagged. The server keeps its own honeytoken registry, so a token used in another tab or on another device still raises an alert. Each session's honeytokens are unique to it, so the alert names the session the token leaked from.</li>

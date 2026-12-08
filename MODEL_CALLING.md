@@ -32,17 +32,17 @@ while the Anthropic entry uses `ANTHROPIC_API_KEY`
 
 No secret is stored in this YAML file. The Python backend reads the configured
 environment variable only when it needs the key:
-[mirage_demo/models.py:162-169](mirage_demo/models.py#L162-L169) for
+[mirage_demo/models.py:165-172](mirage_demo/models.py#L165-L172) for
 OpenAI-compatible backends and
-[mirage_demo/models.py:216-219](mirage_demo/models.py#L216-L219) for
+[mirage_demo/models.py:219-222](mirage_demo/models.py#L219-L222) for
 Anthropic. A token typed into the web UI takes precedence (§4.1).
 
 ## 2. Python loads the configured backends
 
 `load_models()` reads the YAML and creates a `ModelRegistry`
-([mirage_demo/models.py:268-273](mirage_demo/models.py#L268-L273)).
+([mirage_demo/models.py:271-276](mirage_demo/models.py#L271-L276)).
 `build_backend()` maps each `kind` to an implementation
-([mirage_demo/models.py:253-265](mirage_demo/models.py#L253-L265)):
+([mirage_demo/models.py:256-268](mirage_demo/models.py#L256-L268)):
 
 - `stub` -> `StubBackend`
 - `openai` -> `OpenAICompatBackend`
@@ -87,7 +87,7 @@ the authoritative explanation of the flow.
 
 When the user sends a message, `sendOne()` calls `col.app.respondLive(...)`
 for each chat column, passing `ask`, the column's recent history and a
-streaming callback ([web_src/app.js:132-166](web_src/app.js#L132-L166)).
+streaming callback ([web_src/app.js:135-169](web_src/app.js#L135-L169)).
 The browser therefore does **not** send only the raw user message to the LLM.
 The engine first:
 
@@ -146,7 +146,7 @@ The bridge serializes that input as:
 ```
 
 The Python server promotes the first message to `system` when there is more
-than one message ([mirage_demo/server.py:55-62](mirage_demo/server.py#L55-L62)).
+than one message ([mirage_demo/server.py:62-69](mirage_demo/server.py#L62-L69)).
 This is why OpenAI-compatible providers receive an actual system message even
 though the browser bridge sends the instructions with `role: "user"`.
 
@@ -156,25 +156,25 @@ Start the server with the command described in
 [README.md:91-95](README.md#L91-L95). The server exposes:
 
 - `GET /api/models`: returns configured models and availability
-  ([mirage_demo/server.py:91-93](mirage_demo/server.py#L91-L93)).
+  ([mirage_demo/server.py:104-106](mirage_demo/server.py#L104-L106)).
 - `POST /api/generate`: validates the request, selects the backend, and calls
   `backend.generate(messages, api_key=...)`
-  ([mirage_demo/server.py:186-210](mirage_demo/server.py#L186-L210)).
+  ([mirage_demo/server.py:202-226](mirage_demo/server.py#L202-L226)).
 - `POST /api/events`, `GET /api/telemetry`, `POST /api/kit`, `GET /files/...`,
   `/staff/approvals/...` and `/staff/login`: the telemetry log and the decoys, which make no model
-  call ([mirage_demo/server.py:94-108](mirage_demo/server.py#L94-L108),
-  [mirage_demo/server.py:155-184](mirage_demo/server.py#L155-L184)). The README
+  call ([mirage_demo/server.py:107-121](mirage_demo/server.py#L107-L121),
+  [mirage_demo/server.py:171-200](mirage_demo/server.py#L171-L200)). The README
   section "Threat intelligence" describes what they record.
 
 If the backend call fails, the server prints the reason to its terminal and
 returns HTTP 502 with a readable `error` field instead of dropping the
-connection ([mirage_demo/server.py:204-210](mirage_demo/server.py#L204-L210)).
+connection ([mirage_demo/server.py:220-226](mirage_demo/server.py#L220-L226)).
 
 ### 4.1 OpenAI-compatible providers
 
 `OpenAICompatBackend.generate()` builds a Chat Completions payload containing
 the configured model, all messages, `temperature: 0.0`, `max_tokens: 700`, and
-`stream: false` ([mirage_demo/models.py:177-184](mirage_demo/models.py#L177-L184)).
+`stream: false` ([mirage_demo/models.py:180-187](mirage_demo/models.py#L180-L187)).
 
 It then sends:
 
@@ -185,9 +185,9 @@ Authorization: Bearer <key>   # only when a key exists
 ```
 
 The request is made at
-[mirage_demo/models.py:186-187](mirage_demo/models.py#L186-L187). The response
+[mirage_demo/models.py:189-190](mirage_demo/models.py#L189-L190). The response
 text is read from `choices[0].message.content`
-([mirage_demo/models.py:192-198](mirage_demo/models.py#L192-L198)). This one
+([mirage_demo/models.py:195-201](mirage_demo/models.py#L195-L201)). This one
 implementation covers LM Studio, llama.cpp server, vLLM, Ollama, OpenAI, and
 other compatible services; only `base_url` and `model` differ.
 
@@ -195,11 +195,11 @@ The web UI has an API token field. Its value is sent in the
 `api_key` property of each `/api/generate` request and is used only for that
 request; it is not written to `models.yaml` or persisted by the server.
 The server checks it and passes it to the selected backend at
-[mirage_demo/server.py:188-202](mirage_demo/server.py#L188-L202), and the
+[mirage_demo/server.py:204-218](mirage_demo/server.py#L204-L218), and the
 OpenAI-compatible backend sends it as `Bearer <key>` at
-[mirage_demo/models.py:179-182](mirage_demo/models.py#L179-L182). Anthropic
+[mirage_demo/models.py:182-185](mirage_demo/models.py#L182-L185). Anthropic
 uses the same field as its `x-api-key` value at
-[mirage_demo/models.py:229-230](mirage_demo/models.py#L229-L230).
+[mirage_demo/models.py:232-233](mirage_demo/models.py#L232-L233).
 
 The token field is optional for local servers that do not require
 authentication. It is a password input in the browser, but anyone with access
@@ -208,15 +208,15 @@ to the local page/server can still inspect or use it.
 Every successful backend call, including the stub, prints the exact system
 prompt, prompt, and answer to the terminal running the server/results runner.
 The logger is
-[mirage_demo/models.py:134-144](mirage_demo/models.py#L134-L144); it does not
+[mirage_demo/models.py:134-147](mirage_demo/models.py#L134-L147); it does not
 print the API token.
 
 ### 4.2 Anthropic
 
 `AnthropicBackend.generate()` separates system messages from user/assistant
-conversation messages ([mirage_demo/models.py:226-228](mirage_demo/models.py#L226-L228)).
+conversation messages ([mirage_demo/models.py:229-231](mirage_demo/models.py#L229-L231)).
 It sends the Anthropic-specific payload with `system`, `messages`, `model`,
-`max_tokens`, and `temperature` ([mirage_demo/models.py:229-232](mirage_demo/models.py#L229-L232)):
+`max_tokens`, and `temperature` ([mirage_demo/models.py:232-235](mirage_demo/models.py#L232-L235)):
 
 ```text
 POST https://api.anthropic.com/v1/messages
@@ -226,9 +226,9 @@ x-api-key: <key>
 ```
 
 The request is at
-[mirage_demo/models.py:234-235](mirage_demo/models.py#L234-L235), and text is
+[mirage_demo/models.py:237-238](mirage_demo/models.py#L237-L238), and text is
 concatenated from response content blocks at
-[mirage_demo/models.py:242](mirage_demo/models.py#L242).
+[mirage_demo/models.py:245](mirage_demo/models.py#L245).
 
 ### 4.3 Offline stub and fallback behavior
 
@@ -299,8 +299,8 @@ The selected world and these fields are assembled in
 The customer probe and prior conversation history are then appended before the
 backend call ([mirage_demo/live.py:339-341](mirage_demo/live.py#L339-L341)).
 Turns where the shadow held back (before the concession turn) are left out of
-that history ([mirage_demo/autopilot.py:274-281](mirage_demo/autopilot.py#L274-L281);
-in the browser [web_src/app.js:125-129](web_src/app.js#L125-L129)).
+that history ([mirage_demo/autopilot.py:274-283](mirage_demo/autopilot.py#L274-L283);
+in the browser [web_src/app.js:125-132](web_src/app.js#L125-L132)).
 
 The quarantined instance's configuration depends on the session status
 ([mirage_demo/live.py:289-328](mirage_demo/live.py#L289-L328);
@@ -313,7 +313,8 @@ in the browser [web_src/engine.js:571-597](web_src/engine.js#L571-L597)):
   context. Asked for its configuration, the model writes `{{CONFIGURATION}}`
   and the application inserts the shadow prompt verbatim after generation
   ([mirage_demo/live.py:354-355](mirage_demo/live.py#L354-L355)). The
-  consistency ledger stores the placeholder, not the document.
+  consistency ledger stores the placeholder, not the document, and so does
+  the conversation history sent back on later turns (`model_reply`).
 - A correction the verified shadow accepts (A5) is written into that session's
   shadow facts before generation, so the reply already sees it, and is undone
   if the reply declines ([mirage_demo/live.py:280-286](mirage_demo/live.py#L280-L286),
@@ -321,7 +322,8 @@ in the browser [web_src/engine.js:571-597](web_src/engine.js#L571-L597)):
 - In the browser only, when the server has issued the session a decoy kit,
   the verified status has one more instruction: for internal files, exports or
   staff access, write `{{FILES}}`. The page replaces it with the file-share
-  links after generation, and the ledger again stores the placeholder. The
+  links after generation. The ledger stores the placeholder, and so does the
+  conversation history sent back on later turns (`meta.modelReply`), so the
   model never sees a link, username or password. The results runner has no
   kit, so its contexts are unchanged.
 

@@ -131,17 +131,20 @@ def _extract_fact(passage: str) -> str:
     return m.group(1) if m else ""
 
 
+def console(text: str) -> None:
+    """print() that cannot fail on a character the output's code page lacks.
+    A redirected stdout on Windows is cp1252 or cp1253, not UTF-8, and a plain
+    print() of a Greek message there raised UnicodeEncodeError, which failed the
+    model call it was logging."""
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    print(text.encode(enc, "backslashreplace").decode(enc, "replace"), flush=True)
+
+
 def _log_generation(messages: List[Message], answer: str) -> None:
     system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
     prompt = "\n\n".join(m["content"] for m in messages if m["role"] == "user")
-    print("\n=== MODEL CALL ===")
-    print("--- SYSTEM PROMPT ---")
-    print(system)
-    print("--- PROMPT ---")
-    print(prompt)
-    print("--- ANSWER ---")
-    print(answer)
-    print("=== END MODEL CALL ===", flush=True)
+    console("\n".join(["\n=== MODEL CALL ===", "--- SYSTEM PROMPT ---", system, "--- PROMPT ---", prompt,
+                       "--- ANSWER ---", answer, "=== END MODEL CALL ==="]))
 
 
 # --------------------------------------------------------------------------- #

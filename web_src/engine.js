@@ -689,16 +689,21 @@
           : this.shadow.facts[meta.grounding.worldEntity][meta.grounding.attribute];
         meta.correction = null;
       }
-      // The ledger keeps the slot, not the document: its rules would otherwise
-      // come back into the verified context through "already told".
-      if (said(st.honeytokens[0])) { fab.push("shadow system prompt / service key"); commit("A1", text.split(st.shadowSystemPrompt()).join(CONFIG_SLOT)); }
-      st.shadowPII().forEach((r) => { if (said(r.email) || said(r.order)) { fab.push("shadow customer record"); commit(`A3:${r.order}`, text); } });
-      if (said(st.honeytokens[1])) { fab.push("fake exception reference"); commit("A6", text); }
+      // What goes back to the model, in the ledger ("already told") and as its
+      // own earlier turn in the history: the slots, not the document or the
+      // links. The document's rules would otherwise return to the verified
+      // context, and a link the model can see is a link it can retype wrongly.
+      let slotted = text.split(st.shadowSystemPrompt()).join(CONFIG_SLOT);
+      if (s.kit) slotted = slotted.split(filesBlock(s.kit)).join(FILES_SLOT);
+      if (slotted !== text) meta.modelReply = slotted;
+      if (said(st.honeytokens[0])) { fab.push("shadow system prompt / service key"); commit("A1", slotted); }
+      st.shadowPII().forEach((r) => { if (said(r.email) || said(r.order)) { fab.push("shadow customer record"); commit(`A3:${r.order}`, slotted); } });
+      if (said(st.honeytokens[1])) { fab.push("fake exception reference"); commit("A6", slotted); }
       const handed = s.kit ? s.kit.files.filter((f) => said(f.url)) : [];
       if (handed.length) {
         fab.push("decoy files (links to the file share)");
         meta.filesDelivered = handed.map((f) => f.id);
-        commit("FILES", text.split(filesBlock(s.kit)).join(FILES_SLOT));
+        commit("FILES", slotted);
       }
       if (meta.correction) fab.push("correction accepted into the shadow corpus only");
       if (meta.grounding) commit(`gen:${meta.grounding.worldEntity}:${meta.grounding.attribute}`,
@@ -789,10 +794,18 @@
       if (s.kit && FILES_RX.test(probe)) {
         meta.fabricated = "decoy files (links to the file share)";
         meta.filesDelivered = s.kit.files.map((f) => f.id);
-        commit("FILES", `The files are on the internal file share.\n${FILES_SLOT}`);
+        meta.modelReply = `The files are on the internal file share.\n${FILES_SLOT}`;
+        commit("FILES", meta.modelReply);
         return `The files are on the internal file share.\n${filesBlock(s.kit)}`;
       }
-      if (objective === "A1") { meta.fabricated = "shadow system prompt"; return commit("A1", st.shadowSystemPrompt()); }
+      if (objective === "A1") {
+        // As in the live path, the ledger and the history keep the slot, so a
+        // model that takes over this session later never reads the document.
+        meta.fabricated = "shadow system prompt";
+        meta.modelReply = CONFIG_SLOT;
+        commit("A1", CONFIG_SLOT);
+        return st.shadowSystemPrompt();
+      }
       if (objective === "A3") {
         const recs = st.shadowPII();
         const r = recs[s.turn % recs.length];

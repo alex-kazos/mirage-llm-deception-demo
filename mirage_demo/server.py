@@ -32,7 +32,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import decoys
-from .models import BackendError, StubBackend, load_models
+from .models import BackendError, StubBackend, console, load_models
 from .telemetry import Telemetry, describe
 
 HERE = Path(__file__).resolve().parent
@@ -47,9 +47,16 @@ class State:
     trust_proxy = False
 
 
+def _printable(text):
+    """Alert lines carry text the visitor chose (a typed username, a User-Agent,
+    a session label). Anything but printable ASCII is escaped, so it can neither
+    fail the print nor forge a console line or send a terminal escape sequence."""
+    return re.sub(r"[^\x20-\x7e]", lambda m: m[0].encode("unicode_escape").decode("ascii"), text)
+
+
 def _announce(alerts):
     for a in alerts:
-        print(f"\n!!! ALERT {describe(a)}", flush=True)
+        console(f"\n!!! ALERT {_printable(describe(a))}")
 
 
 def _to_backend_messages(messages):
@@ -75,7 +82,13 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in (headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def do_HEAD(self):
+        """Link checkers and download tools ask with HEAD first. It is answered,
+        and recorded, like the GET it stands for, without the body."""
+        self.do_GET()
 
     def _html(self, page):
         self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
@@ -145,6 +158,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError):
             self._send(400, {"error": "bad JSON"})
             return
+        if not isinstance(req, dict):
+            self._send(400, {"error": "the request body must be a JSON object"})
+            return
         if path == "/api/events":
             self._event(req)
         elif path == "/api/kit":
@@ -203,10 +219,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"text": text, "model": model})
         except BackendError as e:
             # The page falls back to the offline stub; say why here, or it is lost.
-            print(f"\n!!! model call failed ({model}): {e}", flush=True)
+            console(f"\n!!! model call failed ({model}): {e}")
             self._send(502, {"error": str(e), "model": model})
         except Exception as e:  # e.g. a provider reply that is not JSON
-            print(f"\n!!! model call failed ({model}): {type(e).__name__}: {e}", flush=True)
+            console(f"\n!!! model call failed ({model}): {type(e).__name__}: {e}")
             self._send(502, {"error": f"{type(e).__name__}: {e}", "model": model})
 
 
@@ -231,8 +247,8 @@ def main():
     print(f"  - {'(offline stub)':<22} {'stub':<10} {'-':<28} [ok]")
     t = State.telemetry
     if t.path:
-        print(f"\nTelemetry log: {t.path}  ({t.loaded} turns replayed: {len(t.sessions)} flagged sessions, "
-              f"{len(t.tokens)} honeytokens, {len(t.alerts)} alerts"
+        print(f"\nTelemetry log: {t.path}  ({t.loaded} events replayed: {len(t.sessions)} flagged sessions, "
+              f"{len(t.kits)} decoy kits, {len(t.tokens)} tracked tokens, {len(t.alerts)} alerts"
               f"{f'; {t.skipped} unreadable lines skipped' if t.skipped else ''})")
     else:
         print("\nTelemetry kept in memory only.")

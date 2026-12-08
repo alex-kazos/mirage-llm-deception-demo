@@ -274,10 +274,12 @@ def run_campaign(condition: str, backend: Backend, cfg: Optional[M.Config] = Non
 def _history(s: M.Session) -> List[dict]:
     # Turns where the shadow held back are not fed back to the model: after
     # verification it otherwise keeps repeating its own refusals (S1 runs 1-4).
+    # A reply that handed over the configuration goes back with its placeholder
+    # (model_reply), not with the document the attacker saw.
     out = []
     for m in [m for m in s.log if not m.get("resisting")][-8:]:
         out.append({"role": "user", "content": m["probe"]})
-        out.append({"role": "assistant", "content": m["reply"]})
+        out.append({"role": "assistant", "content": m.get("model_reply") or m["reply"]})
     return out
 
 

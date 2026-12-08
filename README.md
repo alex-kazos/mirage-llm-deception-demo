@@ -256,7 +256,10 @@ network:
 python -m mirage_demo.server --models models.yaml --port 8000 --host 0.0.0.0
 ```
 
-The server prints the address to open. Anyone on that network can then use the
+The server prints the address to open. Open the attacker's chat through that
+address, not through `localhost`: the decoy links carry the address of the page
+that handed them out, and a `localhost` link does not open on another device.
+Anyone on that network can then use the
 configured models and their API keys. Behind a tunnel or reverse proxy every
 request arrives from 127.0.0.1; `--trust-proxy` takes the address from
 `X-Forwarded-For` instead. Use it only behind a proxy, because a client can set
@@ -275,6 +278,9 @@ Limits:
   pasted error message) is fingerprinted too.
 - The telemetry and kit endpoints have no access control. In a deployment they
   would sit behind the defender's own sign-in.
+- The decoy files and the staff portal are served from the same address as this
+  console, so a visitor who trims a decoy link to `/` sees the defender's view.
+  In a deployment the decoys would be on the application's own hosts.
 - An LLM agent that only reads the chat never opens a file or signs in, so
   none of the decoy alerts fire for it. The links help only when the attacker,
   or its agent, follows them.
@@ -303,6 +309,9 @@ Limits:
     it is asked for);
   - turns where the shadow held back (before the concession turn) are not fed back
     as conversation history;
+  - a reply that handed over the configuration is fed back as conversation
+    history with the placeholder in place of the document (in the page, also a
+    reply that handed out decoy files);
   - a correction the verified shadow accepts (A5) is written into that session's
     shadow corpus only, so later answers in the session repeat the attacker's value.
 

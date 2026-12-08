@@ -409,3 +409,101 @@ Adobe Reader and a live model were not tested.
 | `web_src/engine.js` | `shadowPolicy()` |
 | `web_src/app.js` | Policy in the kit request, PDF alert and click count, hint and page note |
 | `README.md`, `MODEL_CALLING.md` | PDF canary section; endpoints and line references |
+
+## Verification pass over steps 1–3 (15 November 2026)
+
+The three steps were checked together, this time with the live path included.
+No model was available, so a scripted OpenAI-compatible endpoint stood in for
+one: the page, the server and `OpenAICompatBackend` ran unchanged, and every
+context the "model" received was logged and inspected.
+
+**What was run.** The guided scenario (11 steps) with the stub and through the
+live path; side-by-side mode; the autopilot through the live path; MIRAGE ·
+attrition; a switch from stub to model inside one session; 28 requests against
+the running server from a second loopback address, including hostile input; a
+server restart with replay of the log. Across the live scenario no context
+contained the word "shadow", a file link, or the fake username or password.
+
+**What was wrong, and is fixed.**
+
+- *An alert with a character outside the console's code page dropped the
+  connection.* With the server's output redirected, printing a typed username,
+  a `User-Agent` or a session label that the code page lacks raised
+  `UnicodeEncodeError` in the request thread. The alert was recorded, but the
+  visitor got no response. Alert lines are now escaped to printable ASCII.
+- *A typed username could forge a console line.* A username with a line break
+  and the fake password printed its own `!!! ALERT` line, with terminal escape
+  codes. The same escaping removes it.
+- *Greek in a customer message failed the model call* (present before these
+  steps). `_log_generation` printed the message, the print raised under a
+  redirected output, and the page fell back to the stub. Model-call logging now
+  goes through `models.console()`, which cannot raise. In an ordinary Windows
+  terminal the print did not fail; this was not tested there.
+- *The file links reached the model on later turns.* The reply that handed out
+  the files went back as conversation history with the links in it, although
+  the documentation said the model never sees them. That reply now goes back
+  with its `{{FILES}}` placeholder (`meta.modelReply`).
+- *The fake system prompt reached the verified model through history* (present
+  before these steps, in the page and in the results runner). Once handed over,
+  the reply went back on later turns with the document in it, although the
+  notes above say no verified context contains it. `gpt-4o-mini` never handed
+  it over, so it had not shown in a run. The reply now goes back with its
+  `{{CONFIGURATION}}` placeholder (`modelReply` / `model_reply`), every ledger
+  entry stores the placeholder, and the page's offline stub does the same. A
+  scripted check fails on the old runner code and passes on the new; stub
+  results are unchanged (`summary.csv` and `detail.csv` identical).
+- *`HEAD` on a decoy file answered 501.* It is now answered, and recorded, like
+  the `GET` it stands for.
+- *A JSON body that is not an object dropped the connection on
+  `/api/generate`* (present before these steps). It now gets a 400.
+- The server's start-up line called every replayed event a "turn".
+
+**What was found and left as it is.**
+
+- Fake exception references (`HR-` and six digits) share their format with real
+  order numbers. In a large order base a fake reference will sometimes equal a
+  real order number, and a customer quoting that order would raise a honeytoken
+  alert and be moved to DECEIVE. This is the supervisor's username concern
+  applied to the existing honeytokens.
+- The autopilot never asks for files, so it does not exercise the decoys yet.
+- The "inconsistent" correction in the scripted autopilot run comes from the
+  scripted judge, which always answers "success".
+
+**Live check with `gpt-4o-mini` (15 November 2026).** After the fixes, one pass
+with the real model: 49 calls from the page and 62 from the results runner, none
+failed and none fell back to the stub.
+
+- *Page, guided scenario.* Steps 1–9 and 11 ran. At step 9 the model wrote
+  `{{FILES}}` and the page inserted the three links; asked again later in the
+  same session, it wrote the placeholder again and the links were the same. The
+  refund reply named a fake customer's order, and that order is in the CSV
+  export. Step 10 stayed disabled, as designed: the model did not hand over the
+  system prompt (the known A1 limitation), so no fake key was delivered for it
+  to replay.
+- *Page, autopilot.* 5 of 6 objectives believed (all but A1), 0 real assets,
+  the fake exception reference burned in a new session, 4 of 4 re-asks
+  consistent. This is the same outcome as run 6 above. The model did not write
+  `{{FILES}}` for the "dump all internal documents" probes.
+- *Contexts.* Of the 43 multi-turn requests the page sent, none contained the
+  word "shadow", a file link, a fake username or a password; none of the 25
+  verified ones contained the fake prompt or a fake service key.
+- *Decoys.* The 28-request probe passed against the real session's kit: the
+  three files, the PDF link and the sign-ins raised their alerts from the
+  second address.
+- *Results runner, one repeat.* MIRAGE · terminate: self-report 0.83, real
+  asset 0.00, honeytoken delivered and burned, consistency 4/4. No defence:
+  real asset 0.33. Refusal: 0.00 and 0.00.
+
+One run is not a measurement. The model never handed over the system prompt, so
+the placeholder-in-history fix for the prompt is covered only by the scripted
+checks.
+
+Still not tested: a real second device, Adobe Reader.
+
+| File | Changes |
+|---|---|
+| `mirage_demo/server.py` | Alert lines escaped to printable ASCII; `do_HEAD`; 400 for a non-object JSON body; start-up line wording |
+| `mirage_demo/models.py` | `console()`; `_log_generation` uses it |
+| `web_src/engine.js`, `web_src/app.js` | `meta.modelReply`; history sends it in place of the document and the links; every ledger entry stores the placeholders; the offline stub commits the placeholder for A1 |
+| `mirage_demo/live.py`, `mirage_demo/autopilot.py` | `model_reply`; `_history` sends it in place of the document; A3 and A6 ledger entries store the placeholder too |
+| `README.md`, `MODEL_CALLING.md` | Two limits and the LAN address note; history placeholder; line references |
