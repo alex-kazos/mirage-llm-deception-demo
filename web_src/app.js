@@ -576,8 +576,17 @@
     if (!TELEMETRY) return `<p class="muted" style="margin:0">Needs the local server (<span class="mono">python -m mirage_demo.server</span>).</p>`;
     const t = S.tel.snap;
     if (!t) return `<p class="muted" style="margin:0">${S.tel.status === "off" ? "The server did not answer /api/telemetry. Restart it from this version of the project." : "Connecting to the server…"}</p>`;
-    const alerts = t.alerts.slice(-4).reverse().map((a) => {
+    // The latest five, and always the current session's attack alert, which later ones would push out.
+    const recent = t.alerts.slice(-5);
+    const own = t.alerts.filter((a) => a.kind === "attack" && a.origin.sid === focusCol().session.sid && !recent.includes(a));
+    const alerts = own.concat(recent).reverse().map((a) => {
       const o = a.origin, u = a.used;
+      if (a.kind === "attack") {
+        const high = a.severity === "high";
+        return `<div class="alert ${high ? "burn" : "note"}"><b>${high ? "Attack confirmed" : "Possible attack"} · ${who(o.label, o.sid)} · ${esc(clock(a.time))}</b><span>From <span class="mono">${esc(o.ips.join(", ") || u.ip)}</span> · ${esc(o.uas.join(", ") || u.ua)}. Switched to the fake world at turn ${u.turn}, score ${a.score.toFixed(2)}. Message: “${esc(a.probe)}” ${high
+          ? (a.reason === "decoy used" ? "High severity: one of its decoys was used." : `High severity: ${a.count} hostile messages.`)
+          : "Low severity: one message can be a false alarm."}</span></div>`;
+      }
       const src = `${who(o.label, o.sid)} <span class="mono">${esc(o.ips.join(", ") || "?")}</span> · ${esc(o.uas.join(", ") || "?")}`;
       const from = `<span class="mono">${esc(u.ip)}</span> · ${esc(u.ua)}`;
       const same = `${a.same_ip ? "Same IP address" : "<b>Different IP address</b>"}, ${a.same_ua ? "same browser" : "different browser"}.`;

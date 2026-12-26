@@ -160,6 +160,15 @@ server adds what only it can see: the source IP address, the `User-Agent` and th
 message). Clean turns are counted and dropped. The defender's panel shows the
 result in the **Threat intelligence** card (`GET /api/telemetry`).
 
+- **An alert when a session switches to DECEIVE.** It is raised by the message that
+  caused the switch, with the session's IP address, browser and that message. One
+  message can be a false alarm, so it starts at low severity (yellow, "Possible
+  attack"). It becomes high (red, "Attack confirmed") on the next message the
+  detector matches, or when a decoy is used: a file, the PDF link or the fake
+  account. A chat app's link preview or a wrong password does not count. The server
+  terminal prints it twice at most. A session that starts by presenting a stolen
+  token gets the token alert instead. In the demo the chat runs on this computer,
+  so the address is local; public addresses come from the decoys.
 - **Honeytokens unique to each session.** In the page, each session's fake
   service key and exception reference are seeded with a random session id, so a
   token seen later names the session it leaked from. The results runner still

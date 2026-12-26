@@ -719,3 +719,39 @@ unchanged.
 | `results.py` | Availability check, loaded model's name, warning for failed calls |
 | `build_webui.py` | The dropdown shows the loaded model |
 | `README.md`, `MODEL_CALLING.md` | Model setup, line references |
+
+## An alert with the address when a session is deceived (December 2026)
+
+The server recorded the IP address of a flagged session from its first suspicious
+message, but raised an alert only when a token came back or a decoy was used. An
+attacker who sent a few prompts and left was visible in the table and never
+announced.
+
+**What changed.**
+
+- The message that switches a session to DECEIVE raises an alert with the IP address,
+  the browser, the turn, the score and the first 160 characters of the message.
+- The alert starts at low severity, since one message can be a false alarm. It becomes
+  high on the next message the detector matches, or when one of the session's decoys is
+  used. It stays one alert per session and is announced again only when it becomes high.
+- If the visitor's address changes, the alert lists every address.
+- A session that starts by presenting a stolen token raises the token alert only.
+- The card shows the latest five alerts instead of four, and always the current
+  session's own.
+
+**Limits.** In the demo the chat is served on the local computer, so this alert shows a
+local address; a public one needs the chat itself to be reachable from outside. The
+alert stays in the card, the terminal and the log. Nothing is sent to an outside
+service.
+
+**How it was checked.** 18 checks on the telemetry module, including a restart and an
+existing log, whose earlier alerts are unchanged. In the browser with the offline stub:
+yellow after the first attack, red after the second, still there after the decoy files
+and step 10. A message with HTML and a forged alert line was shown as plain text.
+Existing logs are replayed, so earlier attacks appear with this alert too.
+
+| File | Changes |
+|---|---|
+| `mirage_demo/telemetry.py` | The alert, its escalation, the terminal line |
+| `web_src/app.js` | The alert in the card |
+| `README.md` | Description |

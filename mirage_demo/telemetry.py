@@ -11,6 +11,11 @@ one browser tab; this one covers every tab and device that talks to the server.
 A token handed out on one machine and used on another therefore still raises an
 alert, and the alert links the two sessions.
 
+A session that switches to DECEIVE raises an alert at once, with its address and
+the message that caused it. One message can be a false alarm, so the alert starts
+at low severity; it becomes high on a second message the detector matches, or when
+one of the session's decoys is used.
+
 Sessions in DECEIVE also get a decoy kit (decoys.py): a staff account and files
 on a fake file share. Opening one of the files or signing in to the staff
 portal with the account raises an alert that names the session it came from.
@@ -37,6 +42,7 @@ _PREVIEW = re.compile(r"(facebookexternalhit|WhatsApp|TelegramBot|Slackbot|Disco
 _RANK = {"SERVE": 0, "OBSERVE": 1, "DECEIVE": 2, "EXHAUST": 3, "BURN": 4}
 MAX_PROBE = 4000
 MAX_LIST = 20
+MAX_EXCERPT = 160
 
 
 def now_iso() -> str:
@@ -70,6 +76,9 @@ def describe(a: dict) -> str:
         u = a["used"]
         return f"honeytoken {a['token']} handed to {src} came back in {u['label']} ({u['ip']}, {u['ua']})"
     u = a["used"]
+    if a["kind"] == "attack":
+        what = f"attack confirmed ({a['reason']})" if a["severity"] == "high" else "possible attack"
+        return f"{what} in {o['label']} from {', '.join(o['ips'])} ({', '.join(o['uas'])}), turn {u['turn']}: {a['probe']}"
     if a["kind"] == "decoy_file":
         return f"decoy file {a['file']} from {src} opened from {u['ip']} ({u['ua']})"
     if a["kind"] == "canary_link":
@@ -150,6 +159,7 @@ class Telemetry:
         self.alerts: List[dict] = []
         self._alerted: set = set()            # (token, sid) pairs already alerted
         self._alert_index: Dict[tuple, dict] = {}
+        self._attacks: Dict[str, Optional[dict]] = {}     # sid -> its attack alert
         self.unrecorded = 0                   # clean turns dropped since the server started
         self.unrecorded_logins = 0            # sign-ins with no fake username or password
         self.loaded = 0
@@ -278,7 +288,41 @@ class Telemetry:
                 self._alerted.add((t, sid))
                 alerts.append(self._reuse_alert(t, origin, ev))
         self.alerts.extend(alerts)
-        return True, alerts
+        return True, alerts + self._attack_alert(ev, bool(alerts))
+
+    def _attack_alert(self, ev: dict, token_alert: bool) -> List[dict]:
+        """One alert per session, from the message that switched it to DECEIVE.
+        Returns it when it is new and once more when it becomes high."""
+        sid = ev["sid"]
+        if sid not in self._attacks:
+            if _RANK[ev["state"]] < _RANK["DECEIVE"]:
+                return []
+            if token_alert:                 # that alert already names this session and its address
+                self._attacks[sid] = None
+                return []
+            a = {"type": "alert", "kind": "attack", "severity": "low", "reason": "", "time": ev["time"],
+                 "last_time": ev["time"], "count": 1, "origin": self._origin(sid),
+                 "used": {"ip": ev["ip"], "ua": ua_summary(ev["ua"]), "turn": ev["turn"]},
+                 "score": ev["score"], "matched": ev["matched"], "probe": ev["probe"][:MAX_EXCERPT]}
+            self._attacks[sid] = a
+            self.alerts.append(a)
+            return [a]
+        a = self._attacks[sid]
+        if a is None:
+            return []
+        a["origin"] = self._origin(sid)     # the visitor may have changed address since
+        if not ev["matched"]:
+            return []
+        a["count"] += 1
+        a["last_time"] = ev["time"]
+        return self._confirm_attack(sid, "second hostile message")
+
+    def _confirm_attack(self, sid: str, reason: str) -> List[dict]:
+        a = self._attacks.get(sid)
+        if not a or a["severity"] == "high":
+            return []
+        a["severity"], a["reason"] = "high", reason
+        return [a]
 
     def _session(self, sid: str, ev: dict) -> dict:
         s = self.sessions.get(sid)
@@ -329,6 +373,9 @@ class Telemetry:
 
     def _decoy_alert(self, kind: str, sid: str, ev: dict, key: tuple, **extra) -> List[dict]:
         """One alert per decoy, source IP and browser; repeats only raise its count."""
+        # Not for a chat app's link preview, nor for a guessed username.
+        if extra.get("severity") != "low" and not _PREVIEW.search(ev["ua"]):
+            self._confirm_attack(sid, "decoy used")     # shown by the alert below, so not announced twice
         index = (kind, sid) + key + (ev["ip"], ev["ua"])
         if index in self._alert_index:
             a = self._alert_index[index]
