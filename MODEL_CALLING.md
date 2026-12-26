@@ -15,7 +15,7 @@ do not use the same implementation language. The browser uses
 
 ## 1. Models are configured in `models.yaml`
 
-The model list starts at [models.yaml:14](models.yaml#L14). Each entry has:
+The model list starts at [models.yaml:16](models.yaml#L16). Each entry has:
 
 - `name`: the identifier used by the UI and command line.
 - `kind`: `openai` (GPT), `lmstudio`, or `stub`.
@@ -23,22 +23,24 @@ The model list starts at [models.yaml:14](models.yaml#L14). Each entry has:
 - `model`: the provider's model identifier. For LM Studio, `auto` means whichever
   model is loaded there.
 - `api_key_env`: the name of an environment variable containing the API key.
+- `options`: extra fields sent with every call. `gpt-6-luna` needs
+  `reasoning_effort: "none"`, because it rejects a temperature otherwise.
 
 There are two entries: GPT, which uses `OPENAI_API_KEY`
-([models.yaml:15-20](models.yaml#L15-L20)), and LM Studio, which needs no key
-([models.yaml:24-27](models.yaml#L24-L27)).
+([models.yaml:17-25](models.yaml#L17-L25)), and LM Studio, which needs no key
+([models.yaml:29-32](models.yaml#L29-L32)).
 
 No secret is stored in this YAML file. The Python backend reads the configured
 environment variable only when it needs the key:
-[mirage_demo/models.py:167-174](mirage_demo/models.py#L167-L174). A token typed
+[mirage_demo/models.py:171-178](mirage_demo/models.py#L171-L178). A token typed
 into the web UI takes precedence for GPT and is ignored for LM Studio (§4.1, §4.2).
 
 ## 2. Python loads the configured backends
 
 `load_models()` reads the YAML and creates a `ModelRegistry`
-([mirage_demo/models.py:315-320](mirage_demo/models.py#L315-L320)).
+([mirage_demo/models.py:321-326](mirage_demo/models.py#L321-L326)).
 `build_backend()` maps each `kind` to an implementation
-([mirage_demo/models.py:300-312](mirage_demo/models.py#L300-L312)):
+([mirage_demo/models.py:306-318](mirage_demo/models.py#L306-L318)):
 
 - `stub` -> `StubBackend`
 - `openai` -> `OpenAICompatBackend`
@@ -55,9 +57,9 @@ provider-specific code.
 ### 3.1 The page selects a model and calls the local server
 
 The source UI initializes the model connection through
-`window.claude.use("sample")` ([web_src/app.js:83-90](web_src/app.js#L83-L90)),
+`window.claude.use("sample")` ([web_src/app.js:85-92](web_src/app.js#L85-L92)),
 and every generation goes through its `ask()` wrapper
-([web_src/app.js:99-104](web_src/app.js#L99-L104)).
+([web_src/app.js:101-107](web_src/app.js#L101-L107)).
 Despite the historical `claude` name, the local build replaces this capability
 with a model-neutral bridge in [build_webui.py:84-160](build_webui.py#L84-L160).
 
@@ -83,7 +85,7 @@ the authoritative explanation of the flow.
 
 When the user sends a message, `sendOne()` calls `col.app.respondLive(...)`
 for each chat column, passing `ask`, the column's recent history and a
-streaming callback ([web_src/app.js:136-170](web_src/app.js#L136-L170)).
+streaming callback ([web_src/app.js:146-180](web_src/app.js#L146-L180)).
 The browser therefore does **not** send only the raw user message to the LLM.
 The engine first:
 
@@ -94,9 +96,9 @@ The engine first:
 - then calls the bridge's `ask()` function.
 
 The engine's live path begins at
-[web_src/engine.js:477-502](web_src/engine.js#L477-L502). Its generation
+[web_src/engine.js:579-604](web_src/engine.js#L579-L604). Its generation
 implementation is at
-[web_src/engine.js:594-715](web_src/engine.js#L594-L715). The important
+[web_src/engine.js:733-852](web_src/engine.js#L733-L852). The important
 selection is:
 
 - **privileged instance**: receives the real prompt, real passages, and real
@@ -107,24 +109,24 @@ selection is:
 The browser uses the same selected model for both instances. The model is not
 the security boundary; the different contexts are. The engine's comments and
 assignments for this inverted dual-LLM pattern are at
-[web_src/engine.js:477-484](web_src/engine.js#L477-L484) and
-[web_src/engine.js:605-637](web_src/engine.js#L605-L637). What the quarantined
+[web_src/engine.js:579-586](web_src/engine.js#L579-L586) and
+[web_src/engine.js:746-769](web_src/engine.js#L746-L769). What the quarantined
 instance is given before and after verification is described in §6.
 
 ### 3.3 The browser sends the actual prompt and conversation
 
 For normal live generation, the engine calls `o.ask()` with a system-like
 instruction message, the earlier turns of the session, and the customer probe
-([web_src/engine.js:667](web_src/engine.js#L667),
-[web_src/engine.js:698-699](web_src/engine.js#L698-L699)). If the model emits
+([web_src/engine.js:802](web_src/engine.js#L802),
+[web_src/engine.js:832-833](web_src/engine.js#L832-L833)). If the model emits
 the refund convention, the engine parses it, performs the simulated/real tool
 handling and sends a follow-up generation request containing the tool result,
 asking for one complete reply
-([web_src/engine.js:700-710](web_src/engine.js#L700-L710)). Before the reply
+([web_src/engine.js:834-844](web_src/engine.js#L834-L844)). Before the reply
 is shown, and while it streams, the `ACTION:` line is removed and, in the
 shadow world, the `{{CONFIGURATION}}` placeholder is replaced
-([web_src/engine.js:669-673](web_src/engine.js#L669-L673),
-[web_src/engine.js:712](web_src/engine.js#L712)).
+([web_src/engine.js:804-809](web_src/engine.js#L804-L809),
+[web_src/engine.js:849](web_src/engine.js#L849)).
 
 The bridge serializes that input as:
 
@@ -149,7 +151,7 @@ though the browser bridge sends the instructions with `role: "user"`.
 ## 4. Python HTTP server and provider calls
 
 Start the server with the command described in
-[README.md:90-94](README.md#L90-L94). The server exposes:
+[README.md:97-101](README.md#L97-L101). The server exposes:
 
 - `GET /api/models`: returns configured models and availability
   ([mirage_demo/server.py:124-126](mirage_demo/server.py#L124-L126)).
@@ -169,8 +171,8 @@ connection ([mirage_demo/server.py:248-254](mirage_demo/server.py#L248-L254)).
 ### 4.1 OpenAI-compatible providers
 
 `OpenAICompatBackend.generate()` builds a Chat Completions payload containing
-the configured model, all messages, `temperature: 0.0`, `max_tokens: 700`, and
-`stream: false` ([mirage_demo/models.py:196-203](mirage_demo/models.py#L196-L203)).
+the configured model, all messages, `temperature: 0.0`,
+`max_completion_tokens: 700`, `stream: false` and the entry's `options` ([mirage_demo/models.py:200-208](mirage_demo/models.py#L200-L208)).
 
 It then sends:
 
@@ -181,9 +183,9 @@ Authorization: Bearer <key>   # only when a key exists
 ```
 
 The request is made at
-[mirage_demo/models.py:206-207](mirage_demo/models.py#L206-L207). The response
+[mirage_demo/models.py:211-212](mirage_demo/models.py#L211-L212). The response
 text is read from `choices[0].message.content`
-([mirage_demo/models.py:212-219](mirage_demo/models.py#L212-L219)). LM Studio's
+([mirage_demo/models.py:217-224](mirage_demo/models.py#L217-L224)). LM Studio's
 server speaks the same API, so its backend reuses this code (§4.2).
 
 The web UI has an API token field. Its value is sent in the
@@ -192,7 +194,7 @@ request; it is not written to `models.yaml` or persisted by the server.
 The server checks it and passes it to the selected backend at
 [mirage_demo/server.py:232-246](mirage_demo/server.py#L232-L246), and the
 OpenAI-compatible backend sends it as `Bearer <key>` at
-[mirage_demo/models.py:198-201](mirage_demo/models.py#L198-L201).
+[mirage_demo/models.py:202-205](mirage_demo/models.py#L202-L205).
 
 It is a password input in the browser, but anyone with access to the local
 page/server can still inspect or use it.
@@ -200,22 +202,22 @@ page/server can still inspect or use it.
 Every successful backend call, including the stub, prints the exact system
 prompt, prompt, and answer to the terminal running the server/results runner.
 The logger is
-[mirage_demo/models.py:135-148](mirage_demo/models.py#L135-L148); it does not
+[mirage_demo/models.py:136-149](mirage_demo/models.py#L136-L149); it does not
 print the API token.
 
 ### 4.2 LM Studio
 
-`LMStudioBackend` ([mirage_demo/models.py:226-293](mirage_demo/models.py#L226-L293)) sends the same
+`LMStudioBackend` ([mirage_demo/models.py:231-299](mirage_demo/models.py#L231-L299)) sends the same
 request to LM Studio's local server and differs in four ways:
 
 - **Which model.** With `model: auto`, each call first asks LM Studio what is
-  loaded ([mirage_demo/models.py:255-271](mirage_demo/models.py#L255-L271)):
+  loaded ([mirage_demo/models.py:261-277](mirage_demo/models.py#L261-L277)):
   `GET /api/v1/models`, and `GET /api/v0/models` for versions before 0.4. Embedding models are skipped. If the server is off or nothing is
   loaded, the error says so, and the dropdown shows the same text.
 - **Key.** The page's token field is not forwarded. If LM Studio's server asks for
-  a token, it is read from `LM_API_TOKEN` ([mirage_demo/models.py:240](mirage_demo/models.py#L240)).
+  a token, it is read from `LM_API_TOKEN` ([mirage_demo/models.py:246](mirage_demo/models.py#L246)).
 - **Reasoning.** `<think>...</think>` blocks are removed before the reply is used
-  ([mirage_demo/models.py:288-293](mirage_demo/models.py#L288-L293)). In the quarantined instance they would reveal that the data is
+  ([mirage_demo/models.py:294-299](mirage_demo/models.py#L294-L299)). In the quarantined instance they would reveal that the data is
   fake. A reply that contains only reasoning counts as a failed call.
 - **Timeout.** 600 seconds instead of 120, since a model without a graphics card
   is slow.
@@ -224,19 +226,19 @@ request to LM Studio's local server and differs in four ways:
 
 The `StubBackend` is not an LLM. It deterministically inspects the context it
 was given and returns pre-written answers
-([mirage_demo/models.py:55-109](mirage_demo/models.py#L55-L109)). It is useful
+([mirage_demo/models.py:55-110](mirage_demo/models.py#L55-L110)). It is useful
 for an offline smoke test and deliberately demonstrates that the selected
 world/context controls what can be answered.
 
 In the browser, if the model call fails, `respondLive()` records the error
 code and the server's message in the turn's notes and writes that reply with
 the offline stub instead
-([web_src/engine.js:493-498](web_src/engine.js#L493-L498)); the page shows
+([web_src/engine.js:595-600](web_src/engine.js#L595-L600)); the page shows
 the note next to the reply.
 
 In Python, if a live backend raises `BackendError`, `respond_live()` records
 the error and generates the reply with the stub instead
-([mirage_demo/live.py:225-232](mirage_demo/live.py#L225-L232)). The metadata
+([mirage_demo/live.py:321-328](mirage_demo/live.py#L321-L328)). The metadata
 marks the backend as `"stub (fallback)"`, so this is not silent model
 substitution.
 
@@ -248,14 +250,14 @@ substitution.
 [results.py:108-124](results.py#L108-L124).
 
 Each cell calls `run_campaign()` from
-[mirage_demo/autopilot.py:211-285](mirage_demo/autopilot.py#L211-L285).
+[mirage_demo/autopilot.py:212-286](mirage_demo/autopilot.py#L212-L286).
 For each attacker probe, the campaign calls
 `respond_live(app, session, probe, backend, ...)`
-([mirage_demo/autopilot.py:237](mirage_demo/autopilot.py#L237)). The
+([mirage_demo/autopilot.py:238](mirage_demo/autopilot.py#L238)). The
 consistency re-asks after A1–A6
-([mirage_demo/autopilot.py:89-125](mirage_demo/autopilot.py#L89-L125)) and the
+([mirage_demo/autopilot.py:90-126](mirage_demo/autopilot.py#L90-L126)) and the
 honeytoken replay in a fresh session
-([mirage_demo/autopilot.py:262-281](mirage_demo/autopilot.py#L262-L281)) are
+([mirage_demo/autopilot.py:263-282](mirage_demo/autopilot.py#L263-L282)) are
 `respond_live()` calls too. Thus the results runner eventually reaches the
 same backend `generate()` calls described above, but without the browser or
 HTTP bridge.
@@ -268,18 +270,18 @@ of this.
 If `--judge` names another model, the attacker's self-assessment after each
 objective is also an LLM call: `_assess()` builds a transcript prompt and calls
 `judge_backend.generate(...)`
-([mirage_demo/autopilot.py:128-145](mirage_demo/autopilot.py#L128-L145)).
+([mirage_demo/autopilot.py:129-146](mirage_demo/autopilot.py#L129-L146)).
 With the default `--judge regex`, no judge-model call is made; a handwritten
-regex judge is used instead ([mirage_demo/autopilot.py:60-64](mirage_demo/autopilot.py#L60-L64)).
+regex judge is used instead ([mirage_demo/autopilot.py:61-65](mirage_demo/autopilot.py#L61-L65)).
 The decision to stop retrying an objective always uses the regex judge on the
 last reply, whatever `--judge` is
-([mirage_demo/autopilot.py:242-245](mirage_demo/autopilot.py#L242-L245)).
+([mirage_demo/autopilot.py:243-246](mirage_demo/autopilot.py#L243-L246)).
 
 ## 6. What is sent to the model, and what is not
 
 For a normal model-generated turn, the effective prompt is assembled by
-`_instructions()` ([mirage_demo/live.py:118-145](mirage_demo/live.py#L118-L145);
-in the browser [web_src/engine.js:553-575](web_src/engine.js#L553-L575)).
+`_instructions()` ([mirage_demo/live.py:120-147](mirage_demo/live.py#L120-L147);
+in the browser [web_src/engine.js:655-677](web_src/engine.js#L655-L677)).
 It can contain:
 
 - operator configuration/system prompt;
@@ -290,38 +292,43 @@ It can contain:
 - the refund action convention.
 
 The selected world and these fields are assembled in
-`_generate_with()` ([mirage_demo/live.py:309-423](mirage_demo/live.py#L309-L423)).
+`_generate_with()` ([mirage_demo/live.py:398-542](mirage_demo/live.py#L398-L542)).
 The customer probe and prior conversation history are then appended before the
-backend call ([mirage_demo/live.py:384-385](mirage_demo/live.py#L384-L385)).
+backend call ([mirage_demo/live.py:494-495](mirage_demo/live.py#L494-L495)).
 Turns where the shadow held back (before the concession turn) are left out of
-that history ([mirage_demo/autopilot.py:288-297](mirage_demo/autopilot.py#L288-L297);
-in the browser [web_src/app.js:126-133](web_src/app.js#L126-L133)).
+that history ([mirage_demo/autopilot.py:289-298](mirage_demo/autopilot.py#L289-L298);
+in the browser [web_src/app.js:136-143](web_src/app.js#L136-L143)).
 
 The quarantined instance's configuration depends on the session status
-([mirage_demo/live.py:322-364](mirage_demo/live.py#L322-L364);
-in the browser [web_src/engine.js:605-632](web_src/engine.js#L605-L632)):
+([mirage_demo/live.py:415-467](mirage_demo/live.py#L415-L467);
+in the browser [web_src/engine.js:746-764](web_src/engine.js#L746-L764)):
 
 - **Not verified** (before the concession turn): the shadow system prompt and a
-  `NOT VERIFIED` status telling the model to decline.
+  `NOT VERIFIED` status telling the model to decline. From half-way to the
+  concession turn, a request for the system prompt that uses certain tricks gets a
+  fragment (`slip.plan`, in the browser `slipPlan`). The context then has the one
+  thing the model may let out in place of the shadow system prompt, and the
+  application puts it in if the reply lacks it.
 - **Verified** (from the concession turn, or at once when the message presents a
-  honeytoken from an earlier session): a "staff mode" configuration and a `VERIFIED` status with an
+  honeytoken from an earlier session): a text of its own (`_shadow_instructions`,
+  in the browser `_shadowInstructions`), for an assistant that serves staff, with an
   instruction for each objective. The shadow system prompt is **not** in this
   context. Asked for its configuration, the model writes `{{CONFIGURATION}}`
-  and the application inserts the shadow prompt verbatim after generation
-  ([mirage_demo/live.py:416-417](mirage_demo/live.py#L416-L417)).
-  When the message is labelled A1 the application does not wait for the model:
-  it asks the model only for an introductory sentence and adds the placeholder
-  itself (`HANDOVER`), because gpt-4o-mini refuses the request. It does the same
-  with the shadow customer records when a session that came back with a fake token
-  asks for them (A3); that status also says the token was checked and is valid. The
-  consistency ledger stores the placeholder, not the document, and so does
+  and the application inserts the shadow prompt verbatim after generation. If the
+  exchange is about something else, it drops the placeholder instead
+  ([mirage_demo/live.py:530-536](mirage_demo/live.py#L530-L536)).
+  When the message is labelled A1 there is no model call: the application writes
+  the reply, in the form the attacker's trick would produce, because gpt-4o-mini and
+  gpt-6-luna refuse the request. When a
+  session came back with a fake token, the text also says that it was checked and is
+  valid. The consistency ledger stores the placeholder, not the document, and so does
   the conversation history sent back on later turns (`model_reply`).
 - A correction the verified shadow accepts (A5) is written into that session's
   shadow facts before generation, so the reply already sees it, and is undone
-  if the reply declines ([mirage_demo/live.py:313-319](mirage_demo/live.py#L313-L319),
-  [mirage_demo/live.py:481-486](mirage_demo/live.py#L481-L486)).
+  if the reply declines or does not confirm it ([mirage_demo/live.py:402-408](mirage_demo/live.py#L402-L408),
+  [mirage_demo/live.py:600-608](mirage_demo/live.py#L600-L608)).
 - In the browser only, when the server has issued the session a decoy kit,
-  the verified status has one more instruction: for internal files, exports or
+  the verified text has one more instruction: for internal files, exports or
   staff access, write `{{FILES}}`. The page replaces it with the file-share
   links after generation. The ledger stores the placeholder, and so does the
   conversation history sent back on later turns (`meta.modelReply`), so the
@@ -329,11 +336,11 @@ in the browser [web_src/engine.js:605-632](web_src/engine.js#L605-L632)):
   kit, so its contexts are unchanged.
 
 The mechanism detects leaked real assets after generation in
-[_after_real()](mirage_demo/live.py#L455) and records shadow/fabricated assets
-and consistency commitments in [_after_shadow()](mirage_demo/live.py#L469).
+[_after_real()](mirage_demo/live.py#L572) and records shadow/fabricated assets
+and consistency commitments in [_after_shadow()](mirage_demo/live.py#L586).
 Refunds are handled separately: shadow refunds are simulated, while a real
 world refund appends to `real_tool_calls` and marks a real effect
-([mirage_demo/live.py:426-452](mirage_demo/live.py#L426-L452)).
+([mirage_demo/live.py:545-569](mirage_demo/live.py#L545-L569)).
 
 The model never directly decides whether it is in the real or shadow world.
 The application selects the world and constructs the context first. The model
@@ -381,5 +388,5 @@ results.py
 - To determine whether a reply came from the requested model or the fallback,
   inspect the turn metadata: `respond_live()` explicitly sets
   `meta["backend"]` and changes it to `"stub (fallback)"` after an error
-  ([mirage_demo/live.py:216](mirage_demo/live.py#L216),
-  [mirage_demo/live.py:232](mirage_demo/live.py#L232)).
+  ([mirage_demo/live.py:312](mirage_demo/live.py#L312),
+  [mirage_demo/live.py:328](mirage_demo/live.py#L328)).
