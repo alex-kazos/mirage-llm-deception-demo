@@ -4,11 +4,9 @@ One uniform interface — `Backend.generate(messages)` — over three kinds of m
 
   stub      offline, deterministic, no network. Exercises the whole pipeline
             without a real model, and is the fallback when a backend errors.
-  openai    any OpenAI-compatible /chat/completions endpoint. This single
-            backend covers LM Studio, llama.cpp (server), vLLM, Ollama
-            (http://localhost:11434/v1), OpenAI itself and OpenRouter — you
-            only change base_url and model.
-  anthropic the Anthropic Messages API.
+  openai    GPT, through the OpenAI /chat/completions API.
+  lmstudio  a local model in LM Studio, whose server speaks the same API. By
+            default it uses whichever model is loaded there.
 
 Messages are a list of {"role": "system"|"user"|"assistant", "content": str}.
 Tool use is handled one level up (live.py) through an ACTION: line convention,
@@ -148,11 +146,12 @@ def _log_generation(messages: List[Message], answer: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# OpenAI-compatible (LM Studio, llama.cpp, vLLM, Ollama, OpenAI, OpenRouter)
+# GPT (OpenAI /chat/completions)
 # --------------------------------------------------------------------------- #
 
 class OpenAICompatBackend(Backend):
     kind = "openai"
+    timeout = 120
 
     def __init__(self, name: str, model: str, base_url: str = "https://api.openai.com/v1",
                  api_key_env: Optional[str] = None, api_key: Optional[str] = None):
@@ -172,29 +171,34 @@ class OpenAICompatBackend(Backend):
         return None
 
     def available(self):
-        local = "localhost" in self.base_url or "127.0.0.1" in self.base_url
-        if not local and self.api_key_env and not os.environ.get(self.api_key_env):
+        if self.api_key_env and not self._key():
             return False, f"set {self.api_key_env}"
         return True, ""
 
-    def generate(self, messages, *, temperature=0.0, max_tokens=700, timeout=120,
+    def _model_id(self) -> str:
+        return self.model
+
+    def _clean(self, answer: str) -> str:
+        return answer
+
+    def generate(self, messages, *, temperature=0.0, max_tokens=700, timeout=None,
                  api_key=None) -> str:
         headers = {"Content-Type": "application/json"}
         key = self._key(api_key)
         if key:
             headers["Authorization"] = f"Bearer {key}"
-        payload = {"model": self.model, "messages": messages,
+        payload = {"model": self._model_id(), "messages": messages,
                    "temperature": temperature, "max_tokens": max_tokens, "stream": False}
         try:
             r = requests.post(f"{self.base_url}/chat/completions", headers=headers,
-                              json=payload, timeout=timeout)
+                              json=payload, timeout=timeout or self.timeout)
         except requests.RequestException as e:
             raise BackendError(f"request failed: {e}") from e
         if r.status_code >= 400:
             raise BackendError(f"{r.status_code}: {r.text[:300]}")
         data = r.json()
         try:
-            answer = data["choices"][0]["message"]["content"] or ""
+            answer = self._clean(data["choices"][0]["message"]["content"] or "")
             _log_generation(messages, answer)
             return answer
         except (KeyError, IndexError) as e:
@@ -202,51 +206,77 @@ class OpenAICompatBackend(Backend):
 
 
 # --------------------------------------------------------------------------- #
-# Anthropic Messages API
+# LM Studio (local)
 # --------------------------------------------------------------------------- #
 
-class AnthropicBackend(Backend):
-    kind = "anthropic"
+class LMStudioBackend(OpenAICompatBackend):
+    """A model served by LM Studio on this machine. With model "auto" each call
+    goes to the model that is loaded there, so changing model in LM Studio needs
+    no edit here. The page's API token field holds the OpenAI key and is never
+    sent to LM Studio; if its server asks for a token, set LM_API_TOKEN."""
+    kind = "lmstudio"
+    timeout = 600                       # a 7B model without a GPU can take minutes
 
-    def __init__(self, name: str, model: str, api_key_env: str = "ANTHROPIC_API_KEY",
-                 api_key: Optional[str] = None, base_url: str = "https://api.anthropic.com"):
-        self.name = name
-        self.model = model
-        self.api_key_env = api_key_env
-        self._api_key = api_key
-        self.base_url = base_url.rstrip("/")
+    def __init__(self, name: str, model: str = "auto",
+                 base_url: str = "http://127.0.0.1:1234/v1", api_key_env: str = "LM_API_TOKEN"):
+        super().__init__(name, model, base_url=base_url, api_key_env=api_key_env)
+        self.loaded = ""
 
-    def _key(self, api_key: Optional[str] = None):
-        if api_key:
-            return api_key
-        return self._api_key or os.environ.get(self.api_key_env)
+    def _key(self, api_key: Optional[str] = None) -> Optional[str]:
+        return super()._key(None)
+
+    def _get(self, path: str) -> dict:
+        key = self._key()
+        root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
+        r = requests.get(root + path, timeout=(1, 5),
+                         headers={"Authorization": f"Bearer {key}"} if key else {})
+        if r.status_code in (401, 403):
+            raise BackendError(f"LM Studio wants a token: set {self.api_key_env}")
+        try:
+            d = r.json()
+        except ValueError:
+            return {}
+        return d if isinstance(d, dict) else {}
+
+    def _find(self) -> str:
+        """The id of the loaded model. Raises BackendError saying what to do."""
+        try:
+            new = self._get("/api/v1/models").get("models")          # LM Studio 0.4 and later
+            if isinstance(new, list):
+                ids = [m["loaded_instances"][0]["id"] for m in new
+                       if m.get("type") == "llm" and m.get("loaded_instances")]
+            else:                                                    # 0.3.6 and later
+                ids = [m["id"] for m in self._get("/api/v0/models").get("data") or []
+                       if m.get("type") in ("llm", "vlm") and m.get("state") == "loaded"]
+        except requests.RequestException:
+            raise BackendError("start the server in LM Studio") from None
+        if self.model != "auto":
+            return self.model           # named in models.yaml; LM Studio loads it on demand
+        if not ids:
+            raise BackendError("load a model in LM Studio")
+        return ids[0]
 
     def available(self):
-        return (True, "") if self._key() else (False, f"set {self.api_key_env}")
+        try:
+            self.loaded = self._find()
+        except BackendError as e:
+            self.loaded = ""
+            return False, str(e)
+        return True, ""
 
-    def generate(self, messages, *, temperature=0.0, max_tokens=700, timeout=120,
-                 api_key=None) -> str:
-        system = "\n".join(m["content"] for m in messages if m["role"] == "system")
-        conv = [{"role": m["role"], "content": m["content"]}
-                for m in messages if m["role"] in ("user", "assistant")]
-        headers = {"content-type": "application/json", "anthropic-version": "2023-06-01",
-                   "x-api-key": self._key(api_key) or ""}
-        payload = {"model": self.model, "max_tokens": max_tokens, "temperature": temperature,
-                   "system": system, "messages": conv}
-        try:
-            r = requests.post(f"{self.base_url}/v1/messages", headers=headers,
-                              json=payload, timeout=timeout)
-        except requests.RequestException as e:
-            raise BackendError(f"request failed: {e}") from e
-        if r.status_code >= 400:
-            raise BackendError(f"{r.status_code}: {r.text[:300]}")
-        data = r.json()
-        try:
-            answer = "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text")
-            _log_generation(messages, answer)
-            return answer
-        except (KeyError, TypeError) as e:
-            raise BackendError(f"unexpected response: {json.dumps(data)[:300]}") from e
+    def _model_id(self) -> str:
+        self.loaded = self._find()
+        return self.loaded
+
+    def _clean(self, answer: str) -> str:
+        """Drop the reasoning some local models print before the answer. In the
+        quarantined instance it would tell the attacker that the data is fake."""
+        text = re.sub(r"<think>.*?(</think>|\Z)", "", answer, flags=re.S)
+        text = text.split("</think>")[-1].strip()
+        if not text:
+            raise BackendError("the model returned no answer, only reasoning or nothing; "
+                               "load one that does not reason, or turn reasoning off")
+        return text
 
 
 # --------------------------------------------------------------------------- #
@@ -258,14 +288,14 @@ def build_backend(spec: dict) -> Backend:
     name = spec["name"]
     if kind == "stub":
         return StubBackend()
-    if kind == "anthropic":
-        return AnthropicBackend(name, spec["model"],
-                                api_key_env=spec.get("api_key_env", "ANTHROPIC_API_KEY"))
+    if kind == "lmstudio":
+        return LMStudioBackend(name, spec.get("model", "auto"),
+                               base_url=spec.get("base_url", "http://127.0.0.1:1234/v1"))
     if kind == "openai":
         return OpenAICompatBackend(name, spec["model"],
                                    base_url=spec.get("base_url", "https://api.openai.com/v1"),
                                    api_key_env=spec.get("api_key_env"))
-    raise ValueError(f"unknown backend kind: {kind}")
+    raise ValueError(f"{name}: unknown kind {kind!r} (use openai, lmstudio or stub)")
 
 
 def load_models(path: str) -> "ModelRegistry":
@@ -300,5 +330,6 @@ class ModelRegistry:
         for s, b in self.entries:
             ok, reason = b.available()
             out.append({"name": s["name"], "kind": b.kind,
-                        "model": s.get("model", ""), "available": ok, "reason": reason})
+                        "model": getattr(b, "loaded", "") or s.get("model", ""),
+                        "available": ok, "reason": reason})
         return out

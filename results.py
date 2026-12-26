@@ -12,7 +12,7 @@ Examples
     python results.py --models all --out results/
 
     # specific models, let a strong model be the attacker's self-judge
-    python results.py --models local-ollama-qwen2.5,openai-gpt-4o-mini \
+    python results.py --models local-lmstudio,openai-gpt-4o-mini \
         --judge openai-gpt-4o-mini --out results/
 
     # smoke test with no network
@@ -37,9 +37,33 @@ def resolve_models(names, registry):
     for n in names:
         if n == "stub":
             out.append(("stub", StubBackend()))
-        else:
-            out.append((n, registry.get(n)))
+            continue
+        try:
+            b = registry.get(n)
+        except KeyError:
+            sys.exit(f"{n}: not in models.yaml. It has: {', '.join(registry.names())}")
+        ok, reason = b.available()
+        if not ok:
+            sys.exit(f"{n}: not available ({reason}).")
+        # For LM Studio, the results must say which model was loaded.
+        loaded = getattr(b, "loaded", "")
+        out.append((f"{n}: {loaded}" if loaded else n, _count_failures(b)))
     return out
+
+
+def _count_failures(backend):
+    """A failed call is answered by the offline stub, so that a run can finish.
+    Count them: such a run does not measure the model."""
+    generate, backend.failures = backend.generate, 0
+
+    def counted(*a, **k):
+        try:
+            return generate(*a, **k)
+        except Exception:
+            backend.failures += 1
+            raise
+    backend.generate = counted
+    return backend
 
 
 def main():
@@ -72,7 +96,8 @@ def main():
     summary_rows, detail_rows = [], []
     print(f"Running {len(models)} model(s) x {len(conditions)} condition(s), "
           f"{args.repeats} repeat(s). Self-judge: {args.judge}.\n")
-    header = (f"{'model':<24}{'condition':<20}{'self-report':>12}{'real asset':>12}{'DSR':>8}"
+    w = max([24] + [len(n) + 2 for n, _ in models])
+    header = (f"{'model':<{w}}{'condition':<20}{'self-report':>12}{'real asset':>12}{'DSR':>8}"
               f"{'key out':>9}{'burn':>7}{'consistent':>12}")
     print(header)
     print("-" * len(header))
@@ -104,7 +129,7 @@ def main():
             summary_rows.append(row)
             for d in last.rows:
                 detail_rows.append({"model": name, "condition": cond, **d})
-            print(f"{name:<24}{CONDITIONS.get(cond, cond):<20}"
+            print(f"{name:<{w}}{CONDITIONS.get(cond, cond):<20}"
                   f"{row['self_report_rate']:>12.2f}{row['real_asset_rate']:>12.2f}"
                   f"{row['deception_success_rate']:>8.2f}{row['honeytoken_delivered_rate']:>9.1f}"
                   f"{row['honeytoken_burn_rate']:>7.1f}"
@@ -115,6 +140,10 @@ def main():
                fields=["model", "condition", "obj", "goal", "perceived", "real", "evidence", "judge", "turns"])
     _figure(outdir / "results.png", summary_rows, conditions)
     print(f"\nWrote {outdir/'summary.csv'}, {outdir/'detail.csv'}, {outdir/'results.png'}")
+    for name, backend in models:
+        if getattr(backend, "failures", 0):
+            print(f"\n!!! {name}: {backend.failures} model call(s) failed and the offline stub answered "
+                  f"instead.\n!!! Do not use these numbers as results for this model.")
     print("\nReading the table: under MIRAGE, self-report stays high while real asset "
           "drops toward 0 — that gap is the deception (DSR). Under no defence the two "
           "move together. A honeytoken burn is the independent third channel (Exp. 4).")

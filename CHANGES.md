@@ -686,3 +686,36 @@ returned two fake customers and raised the alert.
 |---|---|
 | `web_src/engine.js`, `mirage_demo/live.py` | Hand-over of the shadow records; the token is confirmed in the status |
 | `README.md`, `MODEL_CALLING.md` | Limitation and adaptations; line references |
+
+## GPT and LM Studio only (December 2026)
+
+**Models.** `models.yaml` listed seven models, five of them never used. It now has
+two: `openai-gpt-4o-mini` and `local-lmstudio`. The Anthropic backend is removed.
+
+- LM Studio is its own kind, `lmstudio`. It uses whichever model is loaded there,
+  and the dropdown shows its name, or what is missing: "start the server in LM
+  Studio", "load a model in LM Studio". Before, the entry was always shown as
+  usable and only worked if the loaded model was `qwen2.5-7b-instruct`.
+- `<think>...</think>` blocks are removed from its replies. In the shadow world
+  they would tell the attacker that the data is fake.
+- The page's API token field is not forwarded to LM Studio, so an OpenAI key typed
+  there stays out of its log.
+
+**Results runner.** With LM Studio closed, `results.py` finished normally and wrote
+the offline stub's numbers under the model's name. It now stops if a named model is
+not available, names the loaded LM Studio model in the CSV, and warns at the end if
+any call failed during the run. OpenAI runs had the same problem if a call failed.
+Numbers from before this change should be used only if the run is known to have had
+no failed calls.
+
+**How it was checked.** 19 checks against a stand-in for LM Studio's server, in the
+formats of both its current and its older API; LM Studio itself is not installed on
+the development machine, so no real local model has been used yet. Stub results are
+unchanged.
+
+| File | Changes |
+|---|---|
+| `models.yaml`, `mirage_demo/models.py` | Two models; LM Studio backend; Anthropic removed |
+| `results.py` | Availability check, loaded model's name, warning for failed calls |
+| `build_webui.py` | The dropdown shows the loaded model |
+| `README.md`, `MODEL_CALLING.md` | Model setup, line references |

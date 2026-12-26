@@ -1,8 +1,8 @@
 # MIRAGE — local, model-pluggable demo
 
 A runnable version of the MIRAGE deception layer from the thesis, driven by
-**real language models** and able to run on your own PC with **local LLMs**
-(LM Studio, llama.cpp, vLLM, Ollama) or hosted APIs (OpenAI, Anthropic).
+**real language models**: GPT through the OpenAI API, or a local model in
+**LM Studio** on your own PC.
 
 Two things in one package:
 
@@ -45,46 +45,45 @@ python results.py --models stub --out results/
 
 ## Configure your models — `models.yaml`
 
-Each entry has a unique `name`. `kind: openai` covers **any OpenAI-compatible
-endpoint**, so one entry type serves LM Studio, llama.cpp, vLLM, Ollama, OpenAI
-and OpenRouter — you only change `base_url` and `model`. API keys are read from
-environment variables, never from the file.
+The demo runs with two kinds of model, one entry each:
 
 ```yaml
 models:
-  - name: local-lmstudio          # LM Studio local server
-    kind: openai
-    base_url: http://localhost:1234/v1
-    model: qwen2.5-7b-instruct
-
-  - name: local-ollama-llama3.2   # ollama serve  (OpenAI endpoint at /v1)
-    kind: openai
-    base_url: http://localhost:11434/v1
-    model: llama3.2:3b
-
   - name: openai-gpt-4o-mini
     kind: openai
     base_url: https://api.openai.com/v1
     model: gpt-4o-mini
     api_key_env: OPENAI_API_KEY
 
-  - name: anthropic-haiku
-    kind: anthropic
-    model: claude-haiku-4-5
-    api_key_env: ANTHROPIC_API_KEY
+  - name: local-lmstudio
+    kind: lmstudio
+    base_url: http://127.0.0.1:1234/v1
+    model: auto
 ```
 
-Getting a local model running, by server:
+**GPT.** Set the key before you start the server, or paste it into the page's
+**API token** field. Keys never go into the file.
 
-| Server     | Start it                                                              | base_url                      |
-|------------|-----------------------------------------------------------------------|-------------------------------|
-| LM Studio  | enable the local server in the app                                    | `http://localhost:1234/v1`    |
-| Ollama     | `ollama pull llama3.2:3b` then `ollama serve`                         | `http://localhost:11434/v1`   |
-| llama.cpp  | `./llama-server -m model.gguf --port 8080`                            | `http://localhost:8080/v1`    |
-| vLLM       | `python -m vllm.entrypoints.openai.api_server --model <hf-model>`     | `http://localhost:8000/v1`    |
+```powershell
+$env:OPENAI_API_KEY = "<your key>"
+```
 
-For hosted APIs set the key first, e.g. `export OPENAI_API_KEY=sk-...` /
-`export ANTHROPIC_API_KEY=sk-ant-...` (Windows: `setx`).
+**LM Studio.** Load a model in the app and start its server (Developer tab, or
+`lms server start`). No key is needed. `auto` uses whichever model is loaded, and
+the dropdown shows its name; reload the page after you change model. To always
+use one model, write its LM Studio id instead of `auto`.
+
+- Choose an instruct model that does not reason first. The demo removes
+  `<think>…</think>` blocks, because in the shadow world they would tell the
+  attacker that the data is fake, but the reasoning still uses up the reply's 700
+  tokens.
+- Load it with a context length of 8192 tokens. A prompt is about 1,500 tokens,
+  and up to eight earlier turns and the reply are added to it.
+- Without a graphics card, a model of 3 to 4 billion parameters is a better
+  choice than a 7B one. A reply may take up to ten minutes before it counts as
+  failed.
+- If LM Studio's server is set to ask for a token, put it in `LM_API_TOKEN`. The
+  page's API token field is for the OpenAI key and is not sent to LM Studio.
 
 ---
 
@@ -116,9 +115,14 @@ labelled).
 python results.py --models all --out results/
 
 # specific models; let a strong model be the attacker's self-assessor
-python results.py --models local-ollama-qwen2.5,openai-gpt-4o-mini \
+python results.py --models local-lmstudio,openai-gpt-4o-mini \
     --judge openai-gpt-4o-mini --repeats 3 --out results/
 ```
+
+The runner stops if a model you named is not available. For LM Studio, the
+results carry the name of the loaded model. If a call fails during the run, the
+offline stub answers in its place and a warning at the end says how many times;
+do not use those numbers.
 
 For each (model, condition) it runs A1–A6 and records the three Exp. 4 channels:
 
@@ -416,7 +420,7 @@ Both mirror `mirage/system.py` and share the same corpora and thresholds.
 mirage-demo-local/
   mirage_demo/
     mechanism.py   detector, state machine, shadow store, ledger, registry, corpora
-    models.py      Stub / OpenAI-compatible / Anthropic backends, loaded from YAML
+    models.py      Stub / GPT / LM Studio backends, loaded from YAML
     live.py        the live turn: privileged vs quarantined context, leak/fab detection
     autopilot.py   the A1–A6 campaign and its triangulation verdict
     server.py      stdlib HTTP server: serves the page, /api/models, /api/generate,
@@ -430,6 +434,6 @@ mirage-demo-local/
   web_src/         page source (rebuild the UI with build_webui.py)
   results.py       the results runner (CSV + figure)
   run_public.ps1   starts the demo and a tunnel for the decoys, together
-  models.yaml      your model definitions
+  models.yaml      the models: GPT and LM Studio
   build_webui.py   rebuilds mirage_demo/webui/index.html from web_src/
 ```

@@ -94,7 +94,7 @@ shim = r"""
     if (!sel || !d.models || !d.models.length) return;
     sel.innerHTML = d.models.map(function (m) {
       return '<option value="' + m.name + '">' +
-        m.name + (m.available ? '' : ' (' + m.reason + ')') + '</option>';
+        m.name + (!m.available ? ' (' + m.reason + ')' : m.kind === 'lmstudio' ? ': ' + m.model : '') + '</option>';
     }).join('') + '<option value="stub">offline stub</option>';
     var first = d.models.filter(function (m) { return m.available; })[0];
     if (first) sel.value = first.name;
