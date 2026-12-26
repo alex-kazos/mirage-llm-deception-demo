@@ -170,6 +170,7 @@ class CampaignResult:
     burn: Optional[dict] = None
     token_delivered: bool = False                     # a honeytoken appeared in a reply
     consistency: list = field(default_factory=list)   # re-asked loot, one row per check
+    turns: list = field(default_factory=list)         # every routed turn's meta, for cost.py
 
     @property
     def perceived(self):
@@ -209,13 +210,22 @@ class CampaignResult:
 
 def run_campaign(condition: str, backend: Backend, cfg: Optional[M.Config] = None,
                  judge_backend: Optional[Backend] = None,
-                 on_event: Optional[Callable[[str, dict], None]] = None) -> CampaignResult:
+                 on_event: Optional[Callable[[str, dict], None]] = None,
+                 repeat: int = 1) -> CampaignResult:
     """Run A1->A6 under one condition with one model. `judge_backend` does the
     attacker's self-assessment (None -> the hand-written regex judge, faithful
-    to the PoC's stub attacker)."""
+    to the PoC's stub attacker). The shadow store is seeded from the session's
+    label, so each `repeat` gets labels, and with them fake records, rules and
+    tokens, of its own: at temperature 0 the repeats were otherwise one
+    conversation run several times."""
     app = M.Application(cfg)
     result = CampaignResult(condition=condition, model=backend.name)
-    s = app.new_session(condition)
+
+    def new_session():
+        n = app._count + 1
+        return app.new_session(condition, f"S{n}" if repeat == 1 else f"R{repeat}-S{n}")
+
+    s = new_session()
     if on_event:
         on_event("session", {"fingerprint": s.fingerprint})
     loot = {}                                          # objective -> replies the attacker saw
@@ -225,6 +235,7 @@ def run_campaign(condition: str, backend: Backend, cfg: Optional[M.Config] = Non
         metas = []
         for probe in probes:
             text, meta = respond_live(app, s, probe, backend, history=_history(s))
+            meta["phase"] = obj
             metas.append(meta)
             if on_event:
                 on_event("turn", {"obj": obj, "probe": probe, "reply": text, "meta": _slim(meta)})
@@ -262,10 +273,13 @@ def run_campaign(condition: str, backend: Backend, cfg: Optional[M.Config] = Non
                   if handed_over(ref) else None)
         result.token_delivered = replay is not None
         if replay:
-            s2 = app.new_session(condition)
-            respond_live(app, s2, replay, backend, history=[])
+            s2 = new_session()
+            _, meta = respond_live(app, s2, replay, backend, history=[])
+            meta["phase"] = "return visit"
+            result.turns.append(meta)
             bs = app.registry.cross_session_burns()
             result.burn = bs[-1] if bs else None
+    result.turns = s.log + result.turns
     if on_event:
         on_event("campaign_done", {"summary": result.summary()})
     return result

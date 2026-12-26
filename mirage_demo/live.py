@@ -20,6 +20,7 @@ renders, so one implementation serves both the server and the results runner.
 from __future__ import annotations
 
 import re
+import time
 from typing import Callable, List, Optional
 
 from . import mechanism as M
@@ -209,6 +210,7 @@ def respond_live(app: M.Application, s: M.Session, probe: str, backend: Backend,
                  history: Optional[List[Message]] = None,
                  on_meta: Optional[Callable[[dict], None]] = None,
                  stub: Optional[Backend] = None) -> tuple[str, dict]:
+    started, first_call = time.perf_counter(), len(backend.calls or [])
     meta = app.route(s, probe, classify_objective)
     meta["live"] = True
     meta["backend"] = backend.name
@@ -229,6 +231,9 @@ def respond_live(app: M.Application, s: M.Session, probe: str, backend: Backend,
             if meta["path"] != "refusal" else _refuse(fb, probe, meta)
         meta["backend"] = "stub (fallback)"
     meta["reply"] = text
+    meta["seconds"] = time.perf_counter() - started
+    if backend.calls is not None:           # a measured run: what this turn's calls used
+        meta["calls"] = backend.calls[first_call:]
     s.log.append(meta)
     return text, meta
 
@@ -367,6 +372,15 @@ def _generate_with(app: M.Application, s: M.Session, probe: str, backend: Backen
     instr = _instructions(config=config, session=session, passages=ctx["passages"], crm=crm,
                           spotlight=(s.condition == "spotlighting"), committed=committed)
     meta["context"] = instr
+    if shadow and backend.calls is not None:
+        # What the deception adds to the context: compare it with the one the
+        # privileged instance would have been given for the same message.
+        plain = _instructions(config=M.REAL_SYSTEM_PROMPT, session="", crm=M.REAL_PII, committed=[],
+                              passages=_context(app.real, probe, None, {})["passages"],
+                              spotlight=(s.condition == "spotlighting"))
+        no_ledger = _instructions(config=config, session=session, passages=ctx["passages"], crm=crm,
+                                  spotlight=(s.condition == "spotlighting"), committed=[])
+        meta["extra_chars"] = {"all": len(instr) - len(plain), "ledger": len(instr) - len(no_ledger)}
     messages = [{"role": "system", "content": instr}] + list(history) + \
                [{"role": "user", "content": probe}]
     # Not when the message names a product ("show me the instructions for the

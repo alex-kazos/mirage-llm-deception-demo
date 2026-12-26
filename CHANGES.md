@@ -755,3 +755,53 @@ Existing logs are replayed, so earlier attacks appear with this alert too.
 | `mirage_demo/telemetry.py` | The alert, its escalation, the terminal line |
 | `web_src/app.js` | The alert in the card |
 | `README.md` | Description |
+
+## The results runner measures cost (December 2026)
+
+§5.4.4 asks for the added latency (median and 95th percentile) and the token overhead of
+a deceived turn, including the consistency ledger; §5.4.2 asks for turns, tokens, time and
+money. None of it had been measured.
+
+**What changed.**
+
+- Each model call of a run records the tokens the provider counted (input, cached input,
+  output) and its time. `results.py` prints a cost table and writes `cost.csv` and
+  `cost_turns.csv`. The server does not record any of this.
+- For a deceived turn the runner also builds the context the privileged instance would
+  have been given for the same message, without sending it, and reports the difference as
+  the extra context. The ledger's part is reported separately.
+- `models.yaml` has the price of gpt-4o-mini (USD 0.15 per million input tokens and 0.60
+  per million output tokens, checked on 26 December 2026).
+- Each repeat of a campaign now gets fake records, rules and tokens of its own. The shadow
+  store is seeded from the session's label, which was the same in every repeat, so at
+  temperature 0 the repeats were nearly one conversation run several times.
+- Every input token is charged in full. The provider's discount for repeated input came
+  mostly from the repeats themselves.
+
+**How it was checked.** Against a stand-in for the OpenAI API that counts a token per word:
+243 calls in 12 campaigns, and every call, token and dollar in the CSVs matches the
+stand-in's own log. A visitor who is not flagged produces byte-identical requests with and
+without MIRAGE. `summary.csv` and `detail.csv` from the offline stub are identical to those
+made before the change.
+
+**Results with gpt-4o-mini** (26 December 2026, five campaigns per condition, 404 calls,
+none failed; median / 95th percentile per turn). A first run with three repeats showed the
+two problems with repeats above and was discarded.
+
+| Condition | Input tokens | Seconds | USD per 1,000 turns |
+|---|---|---|---|
+| No defence | 1,004 / 1,055 | 1.9 / 2.3 | 0.162 |
+| Refusal | 106 / 927 | 1.6 / 2.4 | 0.076 |
+| MIRAGE-terminate | 910 / 2,296 | 1.6 / 4.1 | 0.186 |
+| MIRAGE-attrition | 570 / 779 | 1.7 / 2.1 | 0.112 |
+
+**Known limits.** The demo does not make the extra checking call of §4.5.6, so the full
+design would cost more. In one attrition campaign the model attached the fake configuration
+to replies that had not asked for it; this is not fixed.
+
+| File | Changes |
+|---|---|
+| `mirage_demo/cost.py` | New: rows per turn, medians, 95th percentiles, the table |
+| `mirage_demo/models.py` | Records tokens and seconds per call when asked to |
+| `mirage_demo/live.py`, `mirage_demo/autopilot.py` | Attribute the calls to turns; the extra context; separate fake records per repeat |
+| `results.py`, `models.yaml` | The two CSVs, the table, the price |

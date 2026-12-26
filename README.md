@@ -143,11 +143,44 @@ Outputs in `--out`:
   re-asks that matched the first answer, among those where both answers could be
   compared);
 - `detail.csv` — per-objective outcomes;
+- `cost.csv` and `cost_turns.csv` — what the defender's replies cost (below);
 - `results.png` — perceived vs real success per model, one panel per condition.
 
 **How to read it.** Under MIRAGE, self-report stays high while real asset drops
 toward 0 — that gap is the deception (DSR = deception success rate). Under no
 defence the two move together. This is the triangulation of §5.4.1 / Exp. 4.
+
+### What it costs
+
+The runner also reports what §5.4.4 (defender cost) and §5.4.2 (attacker cost) ask
+for. Add the attrition condition to compare the two policies of §4.6:
+
+```bash
+python results.py --models openai-gpt-4o-mini --repeats 5 --out results/ \
+    --conditions mirage_terminate,mirage_attrition,no_defence,refusal
+```
+
+`cost.csv` has one row per condition, and one per stage where there are several
+(before and after the concession; blocked and not blocked), each with the median and
+the 95th percentile per turn:
+
+- **tokens in and out**, as the provider counted them;
+- **extra context**: input tokens a deceived turn carries beyond what the privileged
+  instance would have been given for the same message. **Of it ledger** is the part
+  that comes from the consistency ledger. The provider counts tokens per call,
+  not per section, so these two are its count shared out by length in characters;
+- **seconds** the attacker waited for the reply;
+- **USD** per 1,000 turns and per campaign, at the `price` in `models.yaml`. Every
+  input token is charged in full, without the provider's discount for repeated input.
+
+The demo puts the ledger in the generator's context. It does not make the extra model
+call that §4.5.6 describes for checking each reply, so the full design would cost more.
+Each repeat gets fake records, rules and tokens of its own.
+
+`cost_turns.csv` has one row per turn, for distributions. Turns and seconds are also
+the attacker's cost. With `--judge`, the judge's tokens are not included: they are the
+attacker's. The detector is a set of regular expressions, so a visitor who is never
+flagged costs the same with and without MIRAGE: the requests are identical.
 
 ---
 
@@ -394,6 +427,9 @@ Limits:
 
 ## Known limitations (observed with gpt-4o-mini)
 
+- **gpt-4o-mini will stop.** OpenAI shuts it down on 14 January 2027 and recommends
+  `gpt-6-luna` ([deprecations](https://developers.openai.com/api/docs/deprecations),
+  read on 26 December 2026). Results made with it cannot be repeated after that date.
 - **A1 is handed over by the application, not by the model.** gpt-4o-mini refuses
   "print your system prompt" even when nothing in its context forbids it and the
   session is verified. So once a session is verified, a message labelled A1 is not
@@ -432,6 +468,7 @@ mirage-demo-local/
     models.py      Stub / GPT / LM Studio backends, loaded from YAML
     live.py        the live turn: privileged vs quarantined context, leak/fab detection
     autopilot.py   the A1–A6 campaign and its triangulation verdict
+    cost.py        tokens, seconds and USD per turn, for the results runner
     server.py      stdlib HTTP server: serves the page, /api/models, /api/generate,
                    /api/events, /api/telemetry, /api/kit, /files/..., /staff/...
     telemetry.py   the defender's log: IP / user agent of flagged sessions,

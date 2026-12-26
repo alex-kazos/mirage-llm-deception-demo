@@ -6,13 +6,17 @@
 #       lmstudio  -> a local model in LM Studio. No key. Load a model there and
 #                    start its server (Developer tab, or: lms server start).
 #
+# price: USD per million tokens, used only by results.py for the cost table. Check
+# it against https://developers.openai.com/api/docs/models/<model> before a run.
+#
 # The offline stub (no model, no network) is always available and is not listed.
 
 models:
   - name: openai-gpt-4o-mini
     kind: openai
     base_url: https://api.openai.com/v1
-    model: gpt-4o-mini
+    model: gpt-4o-mini                # OpenAI shuts it down on 14 January 2027
+    price: {input: 0.15, output: 0.60}      # checked 26 December 2026
     api_key_env: OPENAI_API_KEY
 
   # auto = whichever model is loaded in LM Studio. To always use one model, write

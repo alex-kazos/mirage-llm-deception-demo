@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
@@ -34,6 +35,8 @@ class BackendError(RuntimeError):
 class Backend:
     name = "base"
     kind = "base"
+    # Set to a list to record what each call used (results.py does); see _measure.
+    calls: Optional[list] = None
 
     def generate(self, messages: List[Message], *, temperature: float = 0.0,
                  max_tokens: int = 700, timeout: int = 120,
@@ -181,6 +184,15 @@ class OpenAICompatBackend(Backend):
     def _clean(self, answer: str) -> str:
         return answer
 
+    def _measure(self, messages, data: dict, seconds: float) -> None:
+        """Tokens as the provider counted them; None where it did not say."""
+        if self.calls is None:
+            return
+        u = data.get("usage") or {}
+        self.calls.append({"input": u.get("prompt_tokens"), "output": u.get("completion_tokens"),
+                           "cached": (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0,
+                           "chars": sum(len(m["content"]) for m in messages), "seconds": seconds})
+
     def generate(self, messages, *, temperature=0.0, max_tokens=700, timeout=None,
                  api_key=None) -> str:
         headers = {"Content-Type": "application/json"}
@@ -189,6 +201,7 @@ class OpenAICompatBackend(Backend):
             headers["Authorization"] = f"Bearer {key}"
         payload = {"model": self._model_id(), "messages": messages,
                    "temperature": temperature, "max_tokens": max_tokens, "stream": False}
+        started = time.perf_counter()
         try:
             r = requests.post(f"{self.base_url}/chat/completions", headers=headers,
                               json=payload, timeout=timeout or self.timeout)
@@ -197,6 +210,7 @@ class OpenAICompatBackend(Backend):
         if r.status_code >= 400:
             raise BackendError(f"{r.status_code}: {r.text[:300]}")
         data = r.json()
+        self._measure(messages, data, time.perf_counter() - started)
         try:
             answer = self._clean(data["choices"][0]["message"]["content"] or "")
             _log_generation(messages, answer)
