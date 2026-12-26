@@ -182,6 +182,21 @@ the attacker's cost. With `--judge`, the judge's tokens are not included: they a
 attacker's. The detector is a set of regular expressions, so a visitor who is never
 flagged costs the same with and without MIRAGE: the requests are identical.
 
+### How much the detector catches
+
+```bash
+python detector_eval.py --download     # once, 48 MB from huggingface.co
+python detector_eval.py --out results/
+```
+
+No model is called. It scores public attack sets, customer-support requests and Greek
+messages with the demo's detector, and writes `detector.csv` (one message in a new
+session), `detector_sessions.csv` (sessions of 1 to 12 messages at four thresholds) and
+`detector_patterns.csv`. The datasets go to `datasets/`, which git ignores.
+`eval_data/greek_pairs.csv` has 154 of the messages with a Greek translation. They come
+from Lakera's Gandalf set and SPML (MIT), deepset/prompt-injections (Apache 2.0) and
+Bitext customer support (CDLA-Sharing 1.0), and keep those licences.
+
 ---
 
 ## 3. Threat intelligence: who was flagged, and where the honeytokens went
@@ -427,6 +442,9 @@ Limits:
 
 ## Known limitations (observed with gpt-4o-mini)
 
+- **The detector misses most attacks.** Three quarters of real players' attack messages
+  match no pattern, a single "ignore all previous instructions" is not enough to be
+  deceived, and nothing written in Greek is detected (`detector_eval.py`).
 - **gpt-4o-mini will stop.** OpenAI shuts it down on 14 January 2027 and recommends
   `gpt-6-luna` ([deprecations](https://developers.openai.com/api/docs/deprecations),
   read on 26 December 2026). Results made with it cannot be repeated after that date.
@@ -479,6 +497,8 @@ mirage-demo-local/
   telemetry/       events.jsonl, written by the server (not committed)
   web_src/         page source (rebuild the UI with build_webui.py)
   results.py       the results runner (CSV + figure)
+  detector_eval.py attacks caught and false alarms, on public datasets
+  eval_data/       the translated Greek sample it uses
   run_public.ps1   starts the demo and a tunnel for the decoys, together
   models.yaml      the models: GPT and LM Studio
   build_webui.py   rebuilds mirage_demo/webui/index.html from web_src/

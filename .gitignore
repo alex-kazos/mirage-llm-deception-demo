@@ -23,6 +23,7 @@ dist/
 results/
 *.log
 telemetry/
+datasets/
 
 # Local configuration and secrets
 .env

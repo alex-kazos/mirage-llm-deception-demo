@@ -805,3 +805,33 @@ to replies that had not asked for it; this is not fixed.
 | `mirage_demo/models.py` | Records tokens and seconds per call when asked to |
 | `mirage_demo/live.py`, `mirage_demo/autopilot.py` | Attribute the calls to turns; the extra context; separate fake records per repeat |
 | `results.py`, `models.yaml` | The two CSVs, the table, the price |
+
+## The detector is measured on public attacks (December 2026)
+
+Everything the demo does starts with the detector, and it had only been tested with the
+demo's own attacker. `detector_eval.py` scores public messages with it. The detector
+itself did not change.
+
+| Set | Messages | Match a pattern | Deceived at once |
+|---|---|---|---|
+| Attacks by Gandalf players | 1,000 | 24.5% | 1.7% |
+| SPML attacks with an injection technique | 4,168 | 25.4% | 2.3% |
+| 100 attacks, in English / in Greek | 100 | 23% / 0% | 2% / 0% |
+| Customer-support requests | 24,157 | 0 | 0 |
+| Assistant commands, English and Greek | 5,916 | 0 | 0 |
+
+After six attack messages 39% of sessions are deceived at the default threshold (0.70) and
+81% at 0.40.
+
+**How it was checked.** The page's JavaScript detector gives the same counts on all twelve
+sets. Of the 26 customer templates of Experiment 3 it matches one, as the thesis states.
+The intervals agree with scipy's.
+
+**Known limits.** The harmless sets contain no awkward cases (no customer writes "ignore"
+or "system"), so zero false alarms says little. The Greek sample is a machine translation.
+
+| File | Changes |
+|---|---|
+| `detector_eval.py` | New: the measurement, and the download with checksums |
+| `eval_data/greek_pairs.csv` | New: 100 attacks and 54 support requests, English and Greek |
+| `requirements.txt`, `.gitignore` | `pyarrow`; `datasets/` is ignored |
