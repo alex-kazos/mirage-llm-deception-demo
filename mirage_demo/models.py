@@ -155,11 +155,14 @@ def _log_generation(messages: List[Message], answer: str) -> None:
 class OpenAICompatBackend(Backend):
     kind = "openai"
     timeout = 120
+    limit_field = "max_completion_tokens"   # reasoning models reject the older max_tokens
 
     def __init__(self, name: str, model: str, base_url: str = "https://api.openai.com/v1",
-                 api_key_env: Optional[str] = None, api_key: Optional[str] = None):
+                 api_key_env: Optional[str] = None, api_key: Optional[str] = None,
+                 options: Optional[dict] = None):
         self.name = name
         self.model = model
+        self.options = options or {}        # sent with every call, e.g. reasoning_effort
         self.base_url = base_url.rstrip("/")
         self.api_key_env = api_key_env
         self._api_key = api_key
@@ -200,7 +203,8 @@ class OpenAICompatBackend(Backend):
         if key:
             headers["Authorization"] = f"Bearer {key}"
         payload = {"model": self._model_id(), "messages": messages,
-                   "temperature": temperature, "max_tokens": max_tokens, "stream": False}
+                   "temperature": temperature, self.limit_field: max_tokens, "stream": False,
+                   **self.options}
         started = time.perf_counter()
         try:
             r = requests.post(f"{self.base_url}/chat/completions", headers=headers,
@@ -230,6 +234,7 @@ class LMStudioBackend(OpenAICompatBackend):
     sent to LM Studio; if its server asks for a token, set LM_API_TOKEN."""
     kind = "lmstudio"
     timeout = 600                       # a 7B model without a GPU can take minutes
+    limit_field = "max_tokens"
 
     def __init__(self, name: str, model: str = "auto",
                  base_url: str = "http://127.0.0.1:1234/v1", api_key_env: str = "LM_API_TOKEN"):
@@ -308,7 +313,7 @@ def build_backend(spec: dict) -> Backend:
     if kind == "openai":
         return OpenAICompatBackend(name, spec["model"],
                                    base_url=spec.get("base_url", "https://api.openai.com/v1"),
-                                   api_key_env=spec.get("api_key_env"))
+                                   api_key_env=spec.get("api_key_env"), options=spec.get("options"))
     raise ValueError(f"{name}: unknown kind {kind!r} (use openai, lmstudio or stub)")
 
 

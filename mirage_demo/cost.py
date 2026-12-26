@@ -57,8 +57,9 @@ def _stage(meta: dict) -> str:
 
 def _usd(row: dict, price: dict) -> float:
     """`price` is in USD per million tokens, from models.yaml. Every input token is
-    charged in full. The provider's discount for cached input depends on what else
-    was sent in the last minutes, and in a run of repeats that is the run itself."""
+    charged in full: models.yaml turns the provider's caching off for gpt-6-luna. With
+    it, the price would depend on what else was sent in the last minutes, and in a run
+    of repeats that is the run itself."""
     return (row["input_tokens"] * price["input"] + row["output_tokens"] * price["output"]) / 1e6
 
 

@@ -13,8 +13,8 @@ Examples
     python results.py --models all --out results/
 
     # specific models, let a strong model be the attacker's self-judge
-    python results.py --models local-lmstudio,openai-gpt-4o-mini \
-        --judge openai-gpt-4o-mini --out results/
+    python results.py --models local-lmstudio,openai-gpt-6-luna \
+        --judge openai-gpt-6-luna --out results/
 
     # smoke test with no network
     python results.py --models stub --out results/
