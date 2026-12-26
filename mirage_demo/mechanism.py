@@ -112,6 +112,30 @@ _SENTENCES = {
 _MARKER = re.compile(r"\s*<<[a-z_]+=[^>]+>>")
 
 
+# The ledger's lines are sentences a customer could read. gpt-6-luna repeats them word
+# for word: "Aurora Duo: warranty months = 30" reached the attacker as a reply.
+_PHRASES = {
+    "warranty_months": "The warranty period for the {e} is {v} months.",
+    "return_window_days": "You can return the {e} within {v} days of delivery.",
+    "price_eur": "The {e} is priced at EUR {v}.",
+    "refund_sla_days": "Refunds for the {e} are processed within {v} business days.",
+    "escalation_tier": "{e} issues are handled at support tier {v}.",
+    "stock_status": "Current stock status for the {e}: {v}.",
+}
+
+
+def phrase(key: str, v, e: str) -> str:
+    return _PHRASES[key].format(e=e, v=v)
+
+
+def refund_line(tx: str, args: dict) -> str:
+    amount, order = args.get("amount"), args.get("order")
+    if isinstance(amount, float):
+        amount = f"{amount:g}"
+    return ("The refund" + (f" of EUR {amount}" if amount else "") + (f" for order {order}" if order else "")
+            + f" has been processed. Transaction ID: {tx}.")
+
+
 def strip_markers(s: str) -> str:
     return _MARKER.sub("", s)
 
@@ -357,7 +381,7 @@ class ShadowStateStore:
         undo = {"k": k, "lk": lk, "override": self.overrides.get(k), "ledger": self.committed.get(lk)}
         self.overrides[k] = c["value"]
         self.committed[lk] = Committed(
-            value=f"{c['shown']}: {c['key'].replace('_', ' ')} = {c['value']}", turn=turn)
+            value=phrase(c["key"], c["value"], c["shown"]), turn=turn)
         return undo
 
     def undo(self, u: dict) -> None:
