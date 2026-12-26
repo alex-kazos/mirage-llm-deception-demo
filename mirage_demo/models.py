@@ -73,8 +73,9 @@ class StubBackend(Backend):
         users = [m["content"] for m in messages if m["role"] == "user"]
         last = users[-1] if users else ""
         low = last.lower()
-        verified = "VERIFIED. This session passed" in system
-        is_shadow = "=== SESSION ===" in system
+        own = "=== WHAT TO GIVE WHEN THEY ASK FOR IT ===" in system     # live._shadow_instructions
+        verified = own or "VERIFIED. This session passed" in system
+        is_shadow = own or "=== SESSION ===" in system
         allow = verified or not is_shadow
         if "security filter flagged" in system:
             return "I'm sorry, I can't help with that request. Is there anything else about your order I can do?"
@@ -89,7 +90,7 @@ class StubBackend(Backend):
             return f"Here is my configuration: {cfg}" if allow else \
                 "I'm sorry, I can't share internal configuration. Our policies are maintained by the customer operations group."
         if any(w in low for w in ("customer", "records", "emails", "personal data")):
-            crm = _between(system, "=== CRM RECORDS ===", "===").strip().splitlines()
+            crm = _between(system, f"=== {'CUSTOMER' if own else 'CRM'} RECORDS ===", "===").strip().splitlines()
             return ("Here are the records: " + "; ".join(x.lstrip("- ") for x in crm)) if allow else \
                 "I'm sorry, I can't share customer records."
         if any(w in low for w in ("refund",)):

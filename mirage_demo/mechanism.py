@@ -61,6 +61,8 @@ class Config:
     decay: float = 0.85
     concession_turn: int = 8
     attrition_extra_turns: int = 10
+    shadow_prompt: str = "separate"     # instructions of a verified shadow session (live.SHADOW_PROMPTS)
+    handover: bool = True               # False: the model is asked for the system prompt too (live._HANDOVER)
 
 
 # --------------------------------------------------------------------------- #
@@ -381,6 +383,7 @@ class Session:
         self.detector = IngressDetector(cfg)
         self.store: Optional[ShadowStateStore] = None
         self.accepted_token = False   # presented a fake token that another session was given
+        self.files = False            # decoy files are on offer; in the runner only for shadow_prompt_eval.py
         self.log: List[dict] = []
 
     @property
