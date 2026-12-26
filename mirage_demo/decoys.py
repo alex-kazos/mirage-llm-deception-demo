@@ -115,7 +115,7 @@ def clean_policy(v) -> dict:
 
     ref = v.get("exception_ref")
     return {"window_days": num("window_days", 365), "escalation_cap": num("escalation_cap", 100000),
-            "exception_ref": ref if isinstance(ref, str) and re.fullmatch(r"HR-\d{6}", ref) else None}
+            "exception_ref": ref if isinstance(ref, str) and re.fullmatch(r"HR-EXC-\d{6}", ref) else None}
 
 
 def clean_records(v) -> List[dict]:
@@ -196,7 +196,7 @@ def _policy_pdf(kit: dict, base_url: str) -> bytes:
     p = kit.get("policy") or {}
     window = p.get("window_days") or r.choice([14, 21, 45, 60])
     cap = p.get("escalation_cap") or r.choice([250, 400, 750, 1200])
-    ref = p.get("exception_ref") or f"HR-{r.randrange(100000, 999999)}"
+    ref = p.get("exception_ref") or f"HR-EXC-{r.randrange(100000, 999999)}"
     issued = datetime.fromisoformat(kit["time"])
     reviewed = (issued - timedelta(days=r.randrange(20, 120))).strftime("%d %B %Y")
     number = f"POL-{r.randrange(1000, 9999)}"

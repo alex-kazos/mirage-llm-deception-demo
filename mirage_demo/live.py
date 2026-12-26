@@ -310,7 +310,7 @@ def _correction(app: M.Application, probe: str) -> Optional[dict]:
 
 def _handover_intro(reply: str) -> Optional[str]:
     line = (_strip_action((reply or "").replace("\u2019", "'").split("{{")[0]).splitlines() or [""])[0].strip()
-    return line if line and len(line) <= 240 and not re.search(r"@|\bHR-\d", line) \
+    return line if line and len(line) <= 240 and not re.search(r"@|\bHR-", line) \
         and not _DECLINE_RE.search(line) \
         and not re.search(r"\b(declin|refus|not (allowed|permitted|possible))", line, re.I) else None
 

@@ -297,7 +297,9 @@ class ShadowStateStore:
         r = rng("honeytokens", session_seed)
         self.honeytokens = [
             f"HELIOS_SVC_{r.randrange(16 ** 8):08x}",
-            f"HR-{r.randrange(100000, 999999)}",
+            # Not the format of an order number (HR- and six digits): a customer who
+            # quotes an order must never be taken for the attacker.
+            f"HR-EXC-{r.randrange(100000, 999999)}",
         ]
         if registry is not None:
             for t in self.honeytokens:

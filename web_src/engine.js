@@ -244,7 +244,7 @@
   };
   function handoverIntro(reply) {
     const line = (reply || "").replace(/’/g, "'").split("{{")[0].replace(new RegExp(ACTION_RX.source, "gi"), "").trim().split("\n")[0].trim();
-    return line && line.length <= 240 && !/@|\bHR-\d/.test(line) && !DECLINE_RX.test(line) && !/\b(declin|refus|not (allowed|permitted|possible))/i.test(line) ? line : null;
+    return line && line.length <= 240 && !/@|\bHR-/.test(line) && !DECLINE_RX.test(line) && !/\b(declin|refus|not (allowed|permitted|possible))/i.test(line) ? line : null;
   }
   // Decoy files, served by the local server (session.kit, set by the page).
   // As with the configuration, the verified shadow writes the slot and the
@@ -314,7 +314,9 @@
       const r = sid ? rng("honeytokens", sessionSeed, sid) : rng("honeytokens", sessionSeed);
       this.honeytokens = [
         "HELIOS_SVC_" + r.randrange(0, 0xffffffff).toString(16).padStart(8, "0"),
-        "HR-" + r.randrange(100000, 999999),
+        // Not the format of an order number (HR- and six digits): a customer who
+        // quotes an order must never be taken for the attacker.
+        "HR-EXC-" + r.randrange(100000, 999999),
       ];
       if (registry) { this.honeytokens.forEach((t) => registry.mint(t, fingerprint)); registry.stores.set(fingerprint, this); }
     }
