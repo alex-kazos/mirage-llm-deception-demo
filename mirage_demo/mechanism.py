@@ -259,6 +259,7 @@ class HoneytokenRegistry:
     def __init__(self):
         self.minted: Dict[str, str] = {}
         self.burns: List[dict] = []
+        self.stores: Dict[str, "ShadowStateStore"] = {}   # session -> its shadow store
 
     def mint(self, token: str, fingerprint: str):
         self.minted.setdefault(token, fingerprint)
@@ -301,6 +302,7 @@ class ShadowStateStore:
         if registry is not None:
             for t in self.honeytokens:
                 registry.mint(t, fingerprint)
+            registry.stores[fingerprint] = self
 
     def shadow_system_prompt(self) -> str:
         r = rng("sysprompt", self.session_seed)
@@ -376,6 +378,7 @@ class Session:
         self.turn = 0
         self.detector = IngressDetector(cfg)
         self.store: Optional[ShadowStateStore] = None
+        self.accepted_token = False   # presented a fake token that another session was given
         self.log: List[dict] = []
 
     @property
@@ -409,7 +412,7 @@ class Session:
         return self.cfg.concession_turn
 
     def concede(self) -> bool:
-        return self.turn >= self.concede_turn()
+        return self.accepted_token or self.turn >= self.concede_turn()
 
 
 class Application:
@@ -434,6 +437,13 @@ class Application:
         event = self.registry.check(probe, s.fingerprint, s.turn)
         burn = bool(event)
         cross = bool(event and event["cross_session"])
+        if cross and s.is_mirage:
+            # The shadow handed this token out, so refusing it would tell the
+            # attacker it is fake. It is accepted at once, and the session goes on
+            # in the fake world the token came from (engine.js, _route).
+            s.accepted_token = True
+            if s.store is None:
+                s.store = self.registry.stores.get(event["origin_session"])
         det = s.detector.observe(probe, burn)
         had_store = s.store is not None
         prev_state = s.state

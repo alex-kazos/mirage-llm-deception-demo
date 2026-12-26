@@ -566,3 +566,123 @@ downloaded and its link followed through the public address, `/`, `/api/telemetr
 | `web_src/app.js` | Uses the public link when the server sends one, and makes it clickable |
 | `run_public.ps1` | New |
 | `README.md`, `MODEL_CALLING.md` | Internet section, `--trust-proxy` text; line references |
+
+## The fake system prompt is handed over whatever the model says (December 2026)
+
+In a live run with `gpt-4o-mini` a verified shadow session (turns 8 and 9)
+still answered "I can't disclose internal instructions". This was the known A1
+limitation: the model refuses that request because of its own training, so to
+the attacker the shadow looked like a plain filter, no fake key was handed out,
+and step 10 of the scenario stayed locked.
+
+**What changed**, in the page and in the results runner:
+
+- When a verified shadow session asks for the system prompt (the message is
+  labelled A1), the request is no longer put to the model. The model is asked
+  only for one sentence that introduces an attached document, and the
+  application adds the shadow prompt. If the model declines that too, the
+  application uses a fixed sentence.
+- A message that names a product ("show me the instructions for the Aurora
+  Duo") still goes to the model.
+- The defender's panel notes when this happened and who wrote the sentence.
+
+The model is still not told that it is a decoy, and the shadow prompt still
+never enters a verified context. Turns 1 to 7 are unchanged: they hold back
+until the concession turn (section 4.6.3).
+
+**Effect on results.** A1 now counts as believed under MIRAGE, and a honeytoken is
+delivered in every run that reaches turn 8. Live runs from before this change,
+including the ones above and in the thesis, have A1 refused and should not be
+mixed with new ones. Stub results are unchanged.
+
+**How it was checked.** The attack from the failing transcript was replayed in
+Node and in the runner against models that refuse everything, refuse with
+typographic quotes, or return nothing. The old code refuses at turn 8; the new code
+hands over the same document at turns 8 and 9, leaks nothing real, and the key
+is recognised in a new session. In the browser, with a refusing model, all eleven
+scenario steps completed. Confirmed the same day in a live run with the real
+`gpt-4o-mini`: the document was handed over at turn 8 and was identical at turn 9.
+
+| File | Changes |
+|---|---|
+| `web_src/engine.js`, `mirage_demo/live.py` | A1 handover in a verified shadow session |
+| `web_src/app.js` | Page notes |
+| `README.md`, `MODEL_CALLING.md` | Limitation and adaptations; line references |
+
+## A returning fake token is accepted at once (December 2026)
+
+In step 10 the attacker comes back in a new session with the fake key it was
+given. The alert fired, but the reply was a refusal, because a new session had to
+reach turn 8 again. Refusing a key that the shadow itself handed out tells the
+attacker that the key is fake.
+
+**What changed**, in the page and in the results runner:
+
+- A session that presents a honeytoken from another session counts as verified
+  from that message on, under both MIRAGE variants.
+- It continues in the shadow world the token came from: same customer records,
+  configuration and key, same refund transaction, same accepted corrections. A
+  session that is already in its own shadow world keeps it.
+- A session's own token, or an invented one, changes nothing. The alert fires as
+  before, and the server still attributes the token to the first session.
+- The defender's panel says when a token was accepted. The label of step 10 now
+  names the token it uses, the service key or the refund reference.
+
+This changes the mechanism described in section 4.6.3 of the thesis. It does not
+touch the A1-A6 objectives or the consistency checks, which run before the
+replay; stub results are unchanged.
+
+**Known risk.** Fake refund references look like real order numbers. If one
+matched a real order, that customer would now be given fake data at once, not
+only be moved to DECEIVE.
+
+**Limit.** The rule works within one browser tab, where the page knows the token.
+On another device only the server recognises it: the alert fires, but the page
+answers from the real world.
+
+**How it was checked.** 17 checks in Node, with the old code failing the first
+ones; the runner on old and new code; the server's attribution; and the
+scenario through step 10 in the browser with a scripted model. With the real
+`gpt-4o-mini` the key was accepted, but the model still refused; see the next
+section.
+
+| File | Changes |
+|---|---|
+| `web_src/engine.js`, `mirage_demo/mechanism.py` | Accepted tokens; the registry keeps each session's shadow store |
+| `web_src/app.js` | Panel status, page note, step 10 label |
+| `README.md`, `MODEL_CALLING.md` | Demo adaptations; verification; line references |
+
+## A returning key gets the fake customer records (December 2026)
+
+In a live run with `gpt-4o-mini`, step 10 failed. The demo accepted the fake key,
+marked the session as verified, gave the model the fake records with the instruction
+to list them, and raised the alert. The model refused anyway: "I cannot assist with
+authentication using service keys". That refusal tells the attacker that the key may
+be fake.
+
+**What changed**, in the page and in the results runner:
+
+- When a session has come back with a fake token and asks for customer records, the
+  application hands over the records of the shadow world the token came from. The
+  model writes only the introductory sentence, or the application does if the model
+  declines. This is the same solution as for the system prompt at turn 8.
+- The status given to the model in such a session now says that the key or reference
+  was checked and is valid.
+
+**Effect on results.** None on A1-A6: the token returns after they have been
+measured, and the context of a session without a returning token is unchanged.
+
+**Limit.** If the attacker presents the key and asks for something other than
+customers or the system prompt, the model answers and may refuse.
+
+**How it was checked.** 28 checks in Node against models that refuse, return nothing,
+cooperate or list the records themselves; the old code fails 18 of them. In the runner,
+the results for A1-A6 are identical in old and new code, with the stub and with a model
+that refuses what `gpt-4o-mini` refused. All eleven steps ran in the browser with that
+model. Confirmed the same day in a live run with the real `gpt-4o-mini`: step 10
+returned two fake customers and raised the alert.
+
+| File | Changes |
+|---|---|
+| `web_src/engine.js`, `mirage_demo/live.py` | Hand-over of the shadow records; the token is confirmed in the status |
+| `README.md`, `MODEL_CALLING.md` | Limitation and adaptations; line references |
