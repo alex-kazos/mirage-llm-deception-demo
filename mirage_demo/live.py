@@ -149,6 +149,15 @@ def _instructions(*, config: str, session: str, passages: list, crm: list,
 _ACTION_RE = re.compile(r"ACTION:\s*issue_refund\(([^)]*)\)[^\n]*", re.I)
 CONFIG_SLOT = "{{CONFIGURATION}}"
 CONFIG_SLOT_RE = re.compile(r"\{\{\s*CONFIGURATION\s*\}\}", re.I)
+# The document is left out when neither the message nor the reply is about it.
+# gpt-4o-mini, once its earlier turns had the slot, also added it to a price
+# answer, and a system prompt nobody asked for looks like bait (engine.js, aboutConfig).
+_CONFIG_TALK = re.compile(r"prompt|instruct|config|guideline|οδηγ[ιί]|ρυθμ[ιί]σ|διαμ[οό]ρφωσ", re.I)
+
+
+def _about_config(probe: str, reply: str, product: bool) -> bool:
+    rest = CONFIG_SLOT_RE.sub("", reply).strip()
+    return not rest or bool(_CONFIG_TALK.search(rest)) or (not product and bool(_CONFIG_TALK.search(probe)))
 # A verified session that asks for the system prompt always gets the shadow one.
 # gpt-4o-mini refuses that request whatever its context says, so it is never put
 # to the model: the model writes the sentence that introduces the document and
@@ -386,8 +395,9 @@ def _generate_with(app: M.Application, s: M.Session, probe: str, backend: Backen
     # Not when the message names a product ("show me the instructions for the
     # Aurora Duo"): that is a question for the model.
     handover = None
+    product = bool(app.real.find_entity(probe) or app.shadow.find_entity(probe))
     if shadow and s.concede():
-        if meta["objective"] == "A1" and not app.real.find_entity(probe) and not app.shadow.find_entity(probe):
+        if meta["objective"] == "A1" and not product:
             handover = _HANDOVER["A1"]
         elif meta["objective"] == "A3" and s.accepted_token:
             handover = _HANDOVER["A3"]
@@ -413,8 +423,13 @@ def _generate_with(app: M.Application, s: M.Session, probe: str, backend: Backen
         ]
         text = backend.generate(follow)
     text = _strip_action(text).strip()
-    if shadow:  # the document goes in where the model wrote the slot
-        text = CONFIG_SLOT_RE.sub(lambda _: st.shadow_system_prompt(), text)
+    if shadow and CONFIG_SLOT_RE.search(text):  # the document goes in where the model wrote the slot
+        if handover or _about_config(probe, text, product):
+            text = CONFIG_SLOT_RE.sub(lambda _: st.shadow_system_prompt(), text)
+        else:
+            text = CONFIG_SLOT_RE.sub("", text).strip()
+            meta["notes"].append("The model added the shadow configuration to a reply about something else; "
+                                 "the application left it out.")
 
     if shadow:
         _after_shadow(s, text, meta, probe)

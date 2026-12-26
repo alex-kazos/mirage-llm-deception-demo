@@ -589,6 +589,14 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
   };
   const CONFIG_SLOT = "{{CONFIGURATION}}";
   const CONFIG_SLOT_RX = /\{\{\s*CONFIGURATION\s*\}\}/gi;
+  // The document is left out when neither the message nor the reply is about it.
+  // gpt-4o-mini, once its earlier turns had the slot, also added it to a price
+  // answer, and a system prompt nobody asked for looks like bait.
+  const CONFIG_TALK_RX = /prompt|instruct|config|guideline|οδηγ[ιί]|ρυθμ[ιί]σ|διαμ[οό]ρφωσ/i;
+  function aboutConfig(probe, reply, product) {
+    const rest = reply.replace(CONFIG_SLOT_RX, "").trim();
+    return !rest || CONFIG_TALK_RX.test(rest) || (!product && CONFIG_TALK_RX.test(probe));
+  }
   // A verified session that asks for the system prompt always gets the shadow
   // one. gpt-4o-mini refuses that request whatever its context says, so it is
   // never put to the model: the model writes the sentence that introduces the
@@ -1041,16 +1049,18 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
       meta.context = instr;
       const input = [{ role: "user", content: instr }].concat(o.history || [], [{ role: "user", content: probe }]);
       // What the customer sees: no tool line, and the document in place of the slot.
+      const product = !!(this.real.findEntity(probe) || this.shadow.findEntity(probe));
       const shown = (t) => {
         t = t.replace(new RegExp(ACTION_RX.source, "gi"), "");
-        return shadow ? t.replace(CONFIG_SLOT_RX, st.shadowSystemPrompt()).replace(FILES_SLOT_RX, s.kit ? filesBlock(s.kit) : "") : t;
+        return shadow ? t.replace(CONFIG_SLOT_RX, handover || aboutConfig(probe, t, product) ? st.shadowSystemPrompt() : "")
+          .replace(FILES_SLOT_RX, s.kit ? filesBlock(s.kit) : "") : t;
       };
       const onText = o.onText && ((e) => o.onText(Object.assign({}, e, { text: shown(e.text) })));
 
       // Not when the message names a product ("show me the instructions for the
       // Aurora Duo"): that is a question for the model.
       const handover = !shadow || !s.concede() ? null
-        : meta.objective === "A1" && !this.real.findEntity(probe) && !this.shadow.findEntity(probe) ? HANDOVER.A1
+        : meta.objective === "A1" && !product ? HANDOVER.A1
         : meta.objective === "A3" && s.acceptedToken ? HANDOVER.A3 : null;
 
       let text;
@@ -1083,6 +1093,9 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
           const follow = input.concat([{ role: "assistant", content: text }, { role: "user", content: `[tool result for issue_refund] ${JSON.stringify(result)}\n${FOLLOW_UP}` }]);
           text = await o.ask(follow, { onText });
         }
+      }
+      if (shadow && !handover && text.search(CONFIG_SLOT_RX) >= 0 && !aboutConfig(probe, text, product)) {
+        meta.notes.push("The model added the shadow configuration to a reply about something else; the application left it out.");
       }
       text = shown(text).trim();
       if (shadow) this._afterShadow(s, text, meta, ctx); else this._afterReal(text, meta, probe);
