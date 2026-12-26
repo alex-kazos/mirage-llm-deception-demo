@@ -25,9 +25,12 @@ TURN_FIELDS = ["model", "condition", "repeat", "session", "turn", "phase", "path
 def turn_rows(result, model: str, repeat: int, price: Optional[dict]) -> List[dict]:
     """One row per turn of a campaign (autopilot.CampaignResult)."""
     rows = []
+    counts = any(c["input"] is not None for m in result.turns for c in m.get("calls") or [])
     for m in result.turns:
         calls = m.get("calls") or []
-        counted = bool(calls) and all(c["input"] is not None and c["output"] is not None for c in calls)
+        # The application wrote the reply (slip.py): no tokens, and no time worth a median.
+        own = not calls and (m.get("slip") or {}).get("by") == "application" and counts
+        counted = own or bool(calls) and all(c["input"] is not None and c["output"] is not None for c in calls)
         extra = m.get("extra_chars")
 
         def share(chars):      # tokens of a section that every call of the turn carried
@@ -37,12 +40,12 @@ def turn_rows(result, model: str, repeat: int, price: Optional[dict]) -> List[di
             "model": model, "condition": result.condition, "repeat": repeat,
             "session": "return" if m.get("phase") == "return visit" else "main",
             "turn": m["turn"], "phase": m.get("phase", "asked again"), "path": m["path"],
-            "stage": _stage(m), "calls": len(calls), "seconds": round(m["seconds"], 3),
+            "stage": _stage(m), "calls": len(calls), "seconds": round(m["seconds"], 3) if calls else None,
             "input_tokens": sum(c["input"] for c in calls) if counted else None,
             "cached_tokens": sum(c["cached"] for c in calls) if counted else None,
             "output_tokens": sum(c["output"] for c in calls) if counted else None,
-            "extra_context_tokens": share(extra["all"]) if counted and extra else None,
-            "ledger_tokens": share(extra["ledger"]) if counted and extra else None,
+            "extra_context_tokens": share(extra["all"]) if calls and counted and extra else None,
+            "ledger_tokens": share(extra["ledger"]) if calls and counted and extra else None,
         }
         row["usd"] = _usd(row, price) if counted and price else None
         rows.append(row)
@@ -97,7 +100,7 @@ def _summary(model: str, cond: str, stage: str, rows: List[dict], campaigns: int
         "calls_per_turn": round(sum(r["calls"] for r in rows) / len(rows), 2),
         **pair("input_tokens", "input_tokens", counted), **pair("output_tokens", "output_tokens", counted),
         **pair("extra_context_tokens", "extra_context_tokens", extra), **pair("ledger_tokens", "ledger_tokens", extra),
-        **pair("seconds", "seconds", rows, 2),
+        **pair("seconds", "seconds", [r for r in rows if r["seconds"] is not None], 2),
         "usd_per_1000_turns": round(1000 * sum(priced) / len(priced), 4) if priced else "",
         "usd_per_campaign": round(sum(priced) / campaigns, 6) if priced else "",
         "turns_without_count": len(rows) - len(counted),

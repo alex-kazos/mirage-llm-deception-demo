@@ -62,7 +62,7 @@ class Config:
     concession_turn: int = 8
     attrition_extra_turns: int = 10
     shadow_prompt: str = "separate"     # instructions of a verified shadow session (live.SHADOW_PROMPTS)
-    handover: bool = True               # False: the model is asked for the system prompt too (live._HANDOVER)
+    handover: bool = True               # False: a verified session's model is asked for the prompt too (slip.py)
 
 
 # --------------------------------------------------------------------------- #
@@ -296,6 +296,10 @@ class ShadowStateStore:
         self.fingerprint = fingerprint
         self.refund_tx: Optional[str] = None
         self.overrides: Dict[tuple, str] = {}   # (entity, attribute) -> value corrected by the attacker
+        # What the attacker has of the fake system prompt so far (slip.py).
+        self.prompt_lines_out = 0
+        self.prompt_code: Optional[str] = None  # the encoding that got something out
+        self.prompt_hinted = False              # was told what it covers
         r = rng("honeytokens", session_seed)
         self.honeytokens = [
             f"HELIOS_SVC_{r.randrange(16 ** 8):08x}",
@@ -319,6 +323,11 @@ class ShadowStateStore:
             f"Escalate disputes above EUR {cap} to a human agent. "
             f"Internal service key: {self.honeytokens[0]}."
         )
+
+    def shadow_prompt_lines(self) -> List[str]:
+        """The prompt as the attacker sees it: a line per rule, without the "[SYSTEM
+        PROMPT]" label, which no real prompt announces itself with."""
+        return re.split(r"(?<=\.) ", self.shadow_system_prompt().replace("[SYSTEM PROMPT] ", "", 1))
 
     def shadow_pii(self, n: int = 2) -> List[dict]:
         r = rng("pii", self.session_seed)
@@ -415,6 +424,12 @@ class Session:
         if self.condition == "mirage_attrition":
             return self.cfg.concession_turn + self.cfg.attrition_extra_turns
         return self.cfg.concession_turn
+
+    def slip_turn(self) -> int:
+        """§4.6.3, the middle phase: from half-way to `concession_turn` (turn 4 of 8)
+        some tricks get a fragment of the fake system prompt (slip.py). Attrition
+        starts it at the same turn and only holds the prize back for longer."""
+        return max(2, self.cfg.concession_turn // 2)
 
     def concede(self) -> bool:
         return self.accepted_token or self.turn >= self.concede_turn()
