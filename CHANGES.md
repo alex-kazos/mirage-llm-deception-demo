@@ -507,3 +507,62 @@ Still not tested: a real second device, Adobe Reader.
 | `web_src/engine.js`, `web_src/app.js` | `meta.modelReply`; history sends it in place of the document and the links; every ledger entry stores the placeholders; the offline stub commits the placeholder for A1 |
 | `mirage_demo/live.py`, `mirage_demo/autopilot.py` | `model_reply`; `_history` sends it in place of the document; A3 and A6 ledger entries store the placeholder too |
 | `README.md`, `MODEL_CALLING.md` | Two limits and the LAN address note; history placeholder; line references |
+
+## Threat intelligence, step 4: decoys reachable from the internet (December 2026)
+
+A PDF sent to someone outside the network returned nothing: its link carried
+the laptop's local address (`http://192.168...`). The decoys can now be
+published through a tunnel without publishing the rest of the demo.
+
+**What changed.**
+
+- `--public-url` makes every decoy link use a public address: the links in the
+  chat, the portal address in the IT note and the link inside the PDF. A long
+  address is set in smaller type so it fits the page.
+- It also opens a second port (8001) for the tunnel. `DecoyHandler` serves the
+  decoy files, the PDF link and the staff portal there, and answers 404 to
+  everything else. It listens on 127.0.0.1 only, asks search engines not to
+  index it and does not reveal the Python version.
+- On that port the visitor's address comes from `CF-Connecting-IP`
+  (`--public-ip-header` for another tunnel). If the header is missing, the
+  server says so once instead of silently recording 127.0.0.1.
+- *Fixed:* `--trust-proxy` used the first entry of `X-Forwarded-For`, which the
+  visitor can forge. It now uses the last one, which the proxy adds.
+- *Fixed:* a negative `Content-Length` made the request wait forever.
+- A chat app fetching a link for its preview is labelled `link preview (...)`,
+  so it is not mistaken for the person who received it.
+- `run_public.ps1` opens a Cloudflare tunnel, reads its address, starts the server
+  with it, checks from the outside that the staff page answers and `/api/telemetry`
+  does not, and opens the page. Ctrl+C stops both. It refuses to start if a port is
+  in use, because Windows lets a second server share a port without an error.
+
+*Why a second port:* the console shows the defender's view and can call the
+models with the configured API key. Putting the tunnel on it would have given
+both to anyone with the address.
+
+**How it was checked.** 32 checks against running servers, with the headers a
+tunnel would send: eleven requests for console paths refused on the public
+port, the port closed on the network address, IPv4 and IPv6 visitor addresses in
+the file, link and sign-in alerts, forged and invalid headers ignored, and wrong
+start-up options refused. They caught one fault before it was kept: the server
+would not start without `--public-url`. In the browser, with the offline stub,
+the chat handed out three clickable public links. A self-check of the API
+passes without the option, and the stub runner's results are unchanged.
+
+With a live quick tunnel, the sign-in page answered 200 and `/`, `/api/telemetry`
+and `/api/models` answered 404. Downloads from
+Android phones through the tunnel were recorded with their own public addresses.
+Not yet seen: a click on the link inside the PDF from another device.
+
+The script ran twice with a real tunnel: the 11 steps completed, the PDF was
+downloaded and its link followed through the public address, `/`, `/api/telemetry`,
+`/api/models` and `/api/generate` gave 404 there, and Ctrl+C left no process behind.
+
+| File | Changes |
+|---|---|
+| `mirage_demo/server.py` | `DecoyHandler`, `--public-url`, `--public-port`, `--public-ip-header`; address headers; `Content-Length` |
+| `mirage_demo/decoys.py` | Smaller type for a long link in the PDF |
+| `mirage_demo/telemetry.py` | Link-preview label |
+| `web_src/app.js` | Uses the public link when the server sends one, and makes it clickable |
+| `run_public.ps1` | New |
+| `README.md`, `MODEL_CALLING.md` | Internet section, `--trust-proxy` text; line references |

@@ -260,10 +260,65 @@ The server prints the address to open. Open the attacker's chat through that
 address, not through `localhost`: the decoy links carry the address of the page
 that handed them out, and a `localhost` link does not open on another device.
 Anyone on that network can then use the
-configured models and their API keys. Behind a tunnel or reverse proxy every
-request arrives from 127.0.0.1; `--trust-proxy` takes the address from
-`X-Forwarded-For` instead. Use it only behind a proxy, because a client can set
-that header itself.
+configured models and their API keys. If the whole console runs behind your own
+reverse proxy, `--trust-proxy` takes the address from the last entry of
+`X-Forwarded-For`; the entries before it can be forged by the visitor.
+
+### Reaching the decoys from the internet
+
+A decoy link normally carries a local address, so it opens only on the same
+network. To send a file or its link to anyone, publish the decoys through a
+tunnel. This uses a Cloudflare quick tunnel, which needs no account:
+
+```bash
+winget install --id Cloudflare.cloudflared
+```
+
+Then one script starts everything (Windows PowerShell):
+
+```powershell
+.\run_public.ps1
+```
+
+It opens the tunnel, starts the server with the tunnel's address, checks from the
+outside that the staff page answers and the console does not, and opens the page.
+It takes up to about a minute and a half. Ctrl+C stops the server and the tunnel.
+It refuses to start if port 8000 or 8001 is in use; `-Port` and `-PublicPort`
+choose others, and `-NoBrowser` leaves the page closed.
+
+By hand, start the tunnel first, in its own terminal, and copy the
+`https://....trycloudflare.com` address it prints:
+
+```bash
+cloudflared tunnel --url http://localhost:8001
+```
+
+Then start the server with that address, in a second terminal:
+
+```bash
+python -m mirage_demo.server --models models.yaml --port 8000 --public-url https://....trycloudflare.com
+```
+
+Use the console at `http://localhost:8000` as before. The links in the chat, the
+portal address in the IT note and the link inside the PDF now use the public
+address, and alerts show the visitor's own IP address.
+
+`--public-url` opens a second port (8001, `--public-port`) that serves only
+`/files/...`, `/staff/approvals/...` and `/staff/login`. Everything else there is
+a 404, so the console, the telemetry and the models stay private. **Point the
+tunnel at 8001, never at 8000.** The port listens on 127.0.0.1 only, and the
+visitor's address is read from `CF-Connecting-IP`; for another tunnel, name its
+header with `--public-ip-header`.
+
+- The address changes every time `cloudflared` starts. Files downloaded earlier
+  keep the old one, so their links stop working. A fixed address needs a named
+  tunnel on a domain of your own.
+- It works only while the tunnel and the server are both running.
+- Chat apps fetch a link to preview it. That raises an alert of its own, shown as
+  `link preview (...)` where the app identifies itself; it is not the recipient.
+- Opening the PDF still sends nothing. Only the download and the link do.
+- Use it with your own devices or people who know about it, since it records
+  their IP address, and stop the tunnel when you are done.
 
 Limits:
 
@@ -280,7 +335,8 @@ Limits:
   would sit behind the defender's own sign-in.
 - The decoy files and the staff portal are served from the same address as this
   console, so a visitor who trims a decoy link to `/` sees the defender's view.
-  In a deployment the decoys would be on the application's own hosts.
+  In a deployment the decoys would be on the application's own hosts. With
+  `--public-url` the public address serves the decoys alone.
 - An LLM agent that only reads the chat never opens a file or signs in, so
   none of the decoy alerts fire for it. The links help only when the attacker,
   or its agent, follows them.
@@ -359,6 +415,7 @@ mirage-demo-local/
   telemetry/       events.jsonl, written by the server (not committed)
   web_src/         page source (rebuild the UI with build_webui.py)
   results.py       the results runner (CSV + figure)
+  run_public.ps1   starts the demo and a tunnel for the decoys, together
   models.yaml      your model definitions
   build_webui.py   rebuilds mirage_demo/webui/index.html from web_src/
 ```

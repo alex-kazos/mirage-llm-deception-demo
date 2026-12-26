@@ -266,6 +266,8 @@ def make_pdf(lines, url: str, doc_id: str, title: str, created: datetime) -> byt
         chunks = textwrap.wrap(text, 100) if style == "p" else [text]
         for chunk in chunks:
             if style == "link":
+                while _width(chunk, size) > right - left and size > 5:   # a long public address
+                    size -= 0.5
                 w = _width(chunk, size)
                 ops.append(f"0.05 0.25 0.6 rg BT /{font} {size} Tf 1 0 0 1 {left} {y} Tm ({_esc(chunk)}) Tj ET 0 g")
                 ops.append(f"0.05 0.25 0.6 RG 0.5 w {left} {y - 1.5} m {left + w:.1f} {y - 1.5} l S")

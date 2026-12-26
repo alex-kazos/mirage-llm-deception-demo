@@ -1293,13 +1293,14 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
       const p = s.store.shadowPolicy();
       const k = await TELEMETRY.kit({ sid: s.sid, label: s.fingerprint, records: s.store.shadowPII(),
         policy: { window_days: p.windowDays, escalation_cap: p.cap, exception_ref: s.store.honeytokens[1] } });
-      if (k && k.files) s.kit = Object.assign({}, k, { files: k.files.map((f) => Object.assign({}, f, { url: location.origin + f.path })) });
+      if (k && k.files) s.kit = Object.assign({}, k, { files: k.files.map((f) => Object.assign({}, f, { url: f.url || location.origin + f.path })) });
     } catch (_) { /* no kit: the shadow simply has no files to offer */ }
     s.kitPending = false;
   }
   // Links to this server in a reply are clickable, so the presenter can play
-  // the attacker who opens a decoy file.
-  const ORIGIN_RX = new RegExp(location.origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/[A-Za-z0-9_./?=&;%-]*", "g");
+  // the attacker who opens a decoy file. With --public-url the decoy links
+  // carry the public address, so those are matched by their /files/<id>/ path.
+  const ORIGIN_RX = new RegExp("(?:" + location.origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/|https?://[A-Za-z0-9.:-]+/files/[0-9a-f]{16}/)[A-Za-z0-9_./?=&;%-]*", "g");
   const linkify = (html) => html.replace(ORIGIN_RX, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
 
   // ------------------------------------------------- Claude connection

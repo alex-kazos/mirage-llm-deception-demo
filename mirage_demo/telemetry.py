@@ -32,6 +32,8 @@ from . import decoys
 _SID = re.compile(r"^[0-9a-f]{8,32}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9_\-]{4,64}$")
 _FILE_ID = re.compile(r"^[0-9a-f]{16}$")
+_PREVIEW = re.compile(r"(facebookexternalhit|WhatsApp|TelegramBot|Slackbot|Discordbot|Twitterbot|"
+                      r"LinkedInBot|SkypeUriPreview|Googlebot|bingbot)", re.I)
 _RANK = {"SERVE": 0, "OBSERVE": 1, "DECEIVE": 2, "EXHAUST": 3, "BURN": 4}
 MAX_PROBE = 4000
 MAX_LIST = 20
@@ -46,6 +48,9 @@ def ua_summary(ua: str) -> str:
     ASCII only, because the server prints it to the console."""
     if not ua:
         return "no user agent"
+    bot = _PREVIEW.search(ua)               # a chat app fetching the link, not a person opening it
+    if bot:
+        return f"link preview ({bot[1]})"
     browser = next((name for key, name in (
         ("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("FxiOS/", "Firefox"),
         ("CriOS/", "Chrome"), ("Chrome/", "Chrome"), ("Safari/", "Safari")) if key in ua), None)

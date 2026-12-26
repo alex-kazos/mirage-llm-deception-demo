@@ -19,14 +19,20 @@ published artifact); text generation and the telemetry log are delegated here,
 so the page works against any local or hosted model you configure. Run:
 
     python -m mirage_demo.server --models models.yaml --port 8000
+
+With --public-url a second listener (DecoyHandler) serves the decoy files and
+the staff portal and nothing else, so a tunnel can publish them without
+publishing this console, the telemetry or the models.
 """
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import re
 import socket
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -45,6 +51,9 @@ class State:
     stub = StubBackend()
     telemetry = Telemetry(None)
     trust_proxy = False
+    public_url = ""                   # where the decoys are reachable from the internet
+    ip_header = "CF-Connecting-IP"    # set by the tunnel in front of the public port
+    warned_no_header = False
 
 
 def _printable(text):
@@ -57,6 +66,17 @@ def _printable(text):
 def _announce(alerts):
     for a in alerts:
         console(f"\n!!! ALERT {_printable(describe(a))}")
+
+
+def _header_ip(headers, name):
+    """The visitor's address as the proxy in front of us reports it, or "". A
+    visitor can send X-Forwarded-For too and the proxy appends to it, so only
+    the last entry comes from the proxy."""
+    value = (headers.get_all(name) or [""])[-1].split(",")[-1].strip()
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return ""
 
 
 def _to_backend_messages(messages):
@@ -107,18 +127,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/telemetry":
             self._send(200, State.telemetry.snapshot())
             return
+        self._decoy(path)
+
+    def _decoy(self, path):
+        parts = path.split("/")
         if path == "/staff/login":
             self._html(decoys.login_page())
-            return
-        parts = path.split("/")
-        if len(parts) == 4 and parts[1] == "files":      # /files/<id>/<name>
+        elif len(parts) == 4 and parts[1] == "files":    # /files/<id>/<name>
             self._file(parts[2])
-            return
-        if path.startswith("/staff/approvals"):          # the link inside the decoy PDF
+        elif parts[1:3] == ["staff", "approvals"]:       # the link inside the decoy PDF
             _announce(State.telemetry.follow_link(parts[3] if len(parts) > 3 else "", *self._client()))
             self._send(302, b"", "text/plain", {"Location": "/staff/login"})
-            return
-        self._send(404, {"error": "not found"})
+        else:
+            self._send(404, {"error": "not found"})
 
     def _client(self):
         """Source IP, User-Agent and Accept-Language of this request. Behind a
@@ -126,12 +147,14 @@ class Handler(BaseHTTPRequestHandler):
         X-Forwarded-For header is used, but only with --trust-proxy."""
         ip = self.client_address[0]
         if State.trust_proxy:
-            fwd = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-            ip = fwd or ip
+            ip = _header_ip(self.headers, "X-Forwarded-For") or ip
         return ip, self.headers.get("User-Agent", ""), self.headers.get("Accept-Language", "")
 
     def _base_url(self):
-        """The address the visitor used, for the portal link inside a decoy file."""
+        """The address for the portal link inside a decoy file: the public one if
+        there is one, else the address the visitor used."""
+        if State.public_url:
+            return State.public_url
         host = re.sub(r"[^A-Za-z0-9.:\-\[\]]", "", self.headers.get("Host", ""))[:100]
         host = host or f"{self.server.server_address[0]}:{self.server.server_address[1]}"
         https = State.trust_proxy and self.headers.get("X-Forwarded-Proto", "") == "https"
@@ -143,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "not found"})
             return
         try:
-            length = int(self.headers.get("Content-Length", 0))
+            length = max(0, int(self.headers.get("Content-Length", 0)))
         except ValueError:
             length = 0
         if path != "/api/generate" and length > MAX_EVENT_BYTES:
@@ -179,9 +202,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _kit(self, req):
         try:
-            self._send(200, State.telemetry.issue_kit(req))
+            kit = State.telemetry.issue_kit(req)
         except ValueError as e:
             self._send(400, {"error": str(e)})
+            return
+        if State.public_url:                  # else the page uses its own address
+            for f in kit["files"]:
+                f["url"] = State.public_url + f["path"]
+        self._send(200, kit)
 
     def _file(self, file_id):
         got = State.telemetry.open_file(file_id, *self._client(), self._base_url())
@@ -226,6 +254,47 @@ class Handler(BaseHTTPRequestHandler):
             self._send(502, {"error": f"{type(e).__name__}: {e}", "model": model})
 
 
+class DecoyHandler(Handler):
+    """What the internet sees (--public-url): the decoy files, the link inside the
+    PDF and the staff portal. Everything else, the console, /api/telemetry and
+    /api/generate included, is a 404. It listens on 127.0.0.1 only, so the
+    tunnel on this machine is the one client that can reach it and the only one
+    that can set the address header."""
+    server_version, sys_version = "Helios", ""
+    timeout = 30                              # drop connections that send nothing
+
+    def do_GET(self):
+        self._decoy(urlsplit(self.path).path)
+
+    def do_POST(self):
+        if urlsplit(self.path).path == "/staff/login":
+            super().do_POST()
+        else:
+            self._send(404, {"error": "not found"})
+
+    def end_headers(self):
+        self.send_header("X-Robots-Tag", "noindex, nofollow")
+        super().end_headers()
+
+    def _client(self):
+        ip = _header_ip(self.headers, State.ip_header)
+        if not ip and not State.warned_no_header:
+            State.warned_no_header = True
+            console(f"\n!!! a request reached the public port without a valid {State.ip_header} header, so its "
+                    f"address is recorded as {self.client_address[0]}. Is the tunnel setting another header?")
+        return (ip or self.client_address[0], self.headers.get("User-Agent", ""),
+                self.headers.get("Accept-Language", ""))
+
+
+def _origin(value):
+    """argparse type for --public-url: scheme and host, nothing after them."""
+    u = urlsplit(value.strip())
+    if u.scheme not in ("http", "https") or not re.fullmatch(r"[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*(:\d+)?", u.netloc) \
+            or u.path not in ("", "/") or u.query or u.fragment:
+        raise argparse.ArgumentTypeError("expected the address the tunnel printed and nothing after it, e.g. https://four-random-words.trycloudflare.com")
+    return f"{u.scheme}://{u.netloc}"
+
+
 def main():
     ap = argparse.ArgumentParser(description="MIRAGE local demo server")
     ap.add_argument("--models", default=str(HERE.parent / "models.yaml"))
@@ -235,11 +304,20 @@ def main():
     ap.add_argument("--telemetry", default=str(HERE.parent / "telemetry" / "events.jsonl"),
                     help="JSON-lines log of flagged sessions; replayed at start (empty: memory only)")
     ap.add_argument("--trust-proxy", action="store_true",
-                    help="take the client IP from X-Forwarded-For (behind a tunnel or proxy)")
+                    help="take the client IP from the last entry of X-Forwarded-For (behind a proxy)")
+    ap.add_argument("--public-url", type=_origin,
+                    help="public address of a tunnel to --public-port; decoy links then use it")
+    ap.add_argument("--public-port", type=int, default=8001,
+                    help="local port that serves only the decoys, for the tunnel (with --public-url)")
+    ap.add_argument("--public-ip-header", default="CF-Connecting-IP",
+                    help="header in which the tunnel reports the visitor's address")
     args = ap.parse_args()
+    if args.public_url and args.public_port == args.port:
+        ap.error("--public-port must differ from --port")
     State.registry = load_models(args.models)
     State.telemetry = Telemetry(Path(args.telemetry) if args.telemetry else None)
     State.trust_proxy = args.trust_proxy
+    State.public_url, State.ip_header = args.public_url or "", args.public_ip_header
     print(f"Models from {args.models}:")
     for m in State.registry.describe():
         flag = "ok" if m["available"] else f"needs: {m['reason']}"
@@ -263,6 +341,11 @@ def main():
         for ip in lan:
             print(f"  from another device: http://{ip}:{args.port}")
         print("  Note: anyone on this network can now use the configured models and their API keys.")
+    if args.public_url:
+        pub = ThreadingHTTPServer(("127.0.0.1", args.public_port), DecoyHandler)
+        threading.Thread(target=pub.serve_forever, daemon=True).start()
+        print(f"\nPublic decoys: {args.public_url}  ->  http://127.0.0.1:{args.public_port}  (decoys only)\n"
+              f"  Point the tunnel at port {args.public_port}, never at {args.port}.")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
