@@ -6,8 +6,8 @@ one of them is an IT note with the staff-portal credentials. When the attacker
 opens a file or signs in with the credentials, outside the chat, the server
 raises an alert that names the session the decoy came from (telemetry.py).
 
-The supervisor's question was what happens if a fake username is also a real
-one. Three answers, in this order:
+What if a fake username turns out to be a real one as well? Three answers, in
+this order:
 
 1. When a kit is issued, the username is checked against the real staff
    directory (`REAL_STAFF`) and against every fake username issued before.

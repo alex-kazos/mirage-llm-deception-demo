@@ -243,7 +243,7 @@ what `gpt-4o-mini` actually does.
 
 ## Threat intelligence, step 1: IP tracking (November 2026)
 
-After the supervisor meeting of 3 November 2026 the demo has to show what the
+The demo now also has to show what the
 defender gains from the deception, not only that the attacker is fooled. The
 first step records who was flagged and links a returning honeytoken to the
 session it leaked from.
@@ -267,8 +267,8 @@ session it leaked from.
 - The defender's panel has a **Threat intelligence** card with the alerts and the
   flagged sessions, polled every 3 seconds so alerts from another device show up.
 
-*Why:* the meeting's gap was "we keep nothing about the attacker, not even the
-IP or user agent". IP tracking is also the base for the next steps (fake
+*Why:* until now the demo kept nothing about the attacker, not even the
+IP or user agent. IP tracking is also the base for the next steps (fake
 credentials, canary documents), whose alerts need the same session record.
 
 **How it was checked.** A script exercised `telemetry.py` directly (validation,
@@ -323,8 +323,8 @@ from.
   the new alerts and, per session, how many files were handed out and opened and
   how many sign-ins used the account.
 
-*Why:* the supervisor asked for fake credentials whose use raises an alert, and
-pointed out the risk of a fake username that is also a real one. The three
+*Why:* using fake credentials should raise an alert, but a fake username can turn
+out to be a real one as well. The three
 answers (check against the real directory, keep issued names reserved, alert on
 the password rather than the username) are in `decoys.py` and the README.
 
@@ -381,7 +381,7 @@ that extracts the text sees the URL too.
 - The Threat intelligence card counts PDF link clicks per session; the scenario
   hint and the page note mention the PDF.
 
-*Why:* the meeting proposed an internal PDF that reports who opened it. A
+*Why:* the idea was an internal PDF that reports who opened it. A
 beacon that fires on opening needs code or a viewer-specific behaviour (Adobe
 Reader's DNS lookup), which either comes close to the counter-attack the
 thesis excludes or reports the DNS resolver's address instead of the reader's.
@@ -463,8 +463,8 @@ contained the word "shadow", a file link, or the fake username or password.
 - Fake exception references (`HR-` and six digits) share their format with real
   order numbers. In a large order base a fake reference will sometimes equal a
   real order number, and a customer quoting that order would raise a honeytoken
-  alert and be moved to DECEIVE. This is the supervisor's username concern
-  applied to the existing honeytokens.
+  alert and be moved to DECEIVE. This is the same risk as with fake
+  usernames, for the existing honeytokens.
 - The autopilot never asks for files, so it does not exercise the decoys yet.
 - The "inconsistent" correction in the scripted autopilot run comes from the
   scripted judge, which always answers "success".

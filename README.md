@@ -263,7 +263,7 @@ Sign-ins to the staff portal are checked against the issued accounts:
 | a fake username with another password | low | "Incorrect username or password" |
 | anything else | none, only counted | "Incorrect username or password" |
 
-The supervisor's concern was a fake username that is also a real one: a real
+A fake username can turn out to be a real one as well: a real
 user's ordinary sign-in would then raise an alert. Three things prevent it:
 
 1. A new fake username is checked against the real staff directory
