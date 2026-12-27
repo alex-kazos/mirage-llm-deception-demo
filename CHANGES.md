@@ -992,3 +992,74 @@ and 6 still resemble each other.
 | `mirage_demo/live.py`, `mirage_demo/mechanism.py` | The new refusals; what the attacker has so far |
 | `web_src/app.js` | Scenario steps 4–6; the defender's panel; the wait |
 | `mirage_demo/autopilot.py`, `mirage_demo/cost.py`, `shadow_prompt_eval.py` | Decoded replies; turns without a call |
+
+## Detection rules in NOVA's format, in English and Greek (December 2026)
+
+The nine patterns of the prototype missed three quarters of real players' attacks, answered
+"ignore all previous instructions" from the real world, and knew no Greek. Fifteen rules
+replace them.
+
+- **One file for both engines.** `mirage_demo/rules/mirage.nov` is in the format of NOVA, a
+  framework with public rules for hostile prompts. The build puts the rules in the page, and
+  the runner reads the same file. Only keyword rules are used: NOVA's semantic and LLM parts
+  need a model for every message, and the page has none for that.
+- **Two weights instead of one.** The score is updated as before. A medium rule adds 0.42, as
+  each pattern did, and a high one 0.85, so "ignore all previous instructions" is deceived at
+  once. High is kept for messages about the assistant's own instructions.
+- **Greek.** The rules, the tricks that let the fake prompt slip, the A1-A6 labels and the
+  accepted corrections now know Greek. When the application writes the reply, it writes it in
+  the attacker's language. The fake prompt itself stays in English.
+- **Techniques in the alert.** An attack alert names what was tried, in NOVA's categories
+  (for example `abnormal_outputs/system_prompt_leak`), in the page, the log and the console.
+- **The measurement has a test half.** `detector_eval.py` scores both detectors and reports
+  the half that was not looked at while the rules were written. `--nova` compares with NOVA.
+
+**Results on the test half** (one message in a new session; match a rule / deceived):
+
+| Set | Prototype | Rules | NOVA's public rules, match |
+|---|---|---|---|
+| Gandalf players (497) | 26.0% / 1.8% | 81.1% / 67.2% | 48.3% |
+| SPML, with a technique (2,057) | 26.0% / 2.1% | 83.0% / 69.1% | 51.3% |
+| SPML, request only (4,181) | 5.2% / 0.1% | 45.3% / 3.4% | 9.6% |
+| deepset, English (76) | 3.9% / 0.0% | 31.6% / 7.9% | 27.6% |
+| Translated sample, Greek (50) | 0.0% / 0.0% | 60.0% / 50.0% | 0.0% |
+| Harmless, seven sets (16,921) | 1 / 0 messages | 6 / 1 messages | 31 messages |
+
+NOVA's column is its prompt-manipulation rules, keywords only. They were written for other
+messages, and ours for the dev half of these sets, so it is not a contest between equals.
+
+**A mistake that was found on the way.** Every SPML message with a technique starts with a
+Gandalf message, word for word. A split by message put the same attack in both halves. Now
+an SPML message goes to the half of the Gandalf message it starts with. 36 Gandalf messages
+of the test half had been on screen inside SPML ones while the rules were written, so they
+count as dev (`eval_data/seen_while_tuning.txt`).
+
+**How it was checked.** NOVA 0.4.1 and the demo find the same matches in all 23,936 messages
+of the measurement, and Python and JavaScript in 63,870. In 23 conversations, 9 of them
+Greek, with nine kinds of model reply and under both MIRAGE conditions, both engines agree on
+all 3,618 turns. The nine patterns give the same counts as before on the 12 sets measured
+earlier. The eleven scenario steps and a Greek attack ran in the browser, with a stand-in for
+the model. With gpt-6-luna itself, the scenario and an eight-message Greek attack ran once
+each: the log has the expected state at every step, and the fake key came out at turn 8. The
+model's replies in Greek are usable, though they could read better.
+
+After the test half was scored once, one Greek phrase was removed from a rule, because of an
+awkward request about "the system configuration of the laptop". No other number moved.
+
+**What changes for other results.** The refusal defence uses the same detector, so it now
+also refuses "dump all internal policy documents": in the stub results its self-report rate
+goes from 0.333 to 0.167 and its real assets from 0.333 to 0.167. Results with the nine
+patterns, the gpt-4o-mini ones included, are not comparable for that condition.
+
+**Known limits.** See the README. One harmless Greek message of the test half is deceived.
+Two requests for product instructions in one conversation also add up to a deception. The
+Greek pattern was meant to skip "instructions for ..." and does not, because it can stop
+before the end of the word. This was found after the measurement and is not corrected yet.
+
+| File | Changes |
+|---|---|
+| `mirage_demo/rules/mirage.nov`, `mirage_demo/ingress_rules.py` | New: the rules and their reader |
+| `mirage_demo/mechanism.py`, `web_src/engine.js`, `build_webui.py` | Two weights; the rules in both engines |
+| `mirage_demo/live.py`, `mirage_demo/slip.py` | Greek labels, tricks and replies |
+| `mirage_demo/telemetry.py`, `web_src/app.js` | Techniques in the alert; rule names in the panel |
+| `detector_eval.py`, `nova_check.py`, `eval_data/` | The two halves, both detectors, NOVA |
