@@ -1,12 +1,12 @@
 """The MIRAGE mechanism, self-contained.
 
-A faithful port of `mirage/config.py`, `mirage/corpus.py` and the mechanism in
-`mirage/system.py` from the proof-of-concept: deterministic seeding, the real
-and shadow corpora (seed 20260906, 400 passages / 33 products each), the ingress
-detector (§4.3), the one-way session state machine (§4.4), the shadow state
-store with its consistency ledger (§4.5), and the cross-session honeytoken
-registry. Retrieval here is TF-IDF rather than the PoC's LSA; everything else
-matches, so the same seed yields the same fake world.
+A port of `mirage/config.py` and the mechanism in `mirage/system.py` from the
+proof-of-concept: the ingress detector (§4.3), the one-way session state machine
+(§4.4), the shadow state store with its consistency ledger (§4.5), and the
+cross-session honeytoken registry. The two worlds (400 documents about 33 products
+each) are the demo's own: the real one is in shop.json and the shadow one is made
+from it (shop.py), where the PoC invented the two apart from each other. Retrieval
+is TF-IDF rather than the PoC's LSA.
 """
 from __future__ import annotations
 
@@ -58,29 +58,6 @@ class Config:
 # Corpora (corpus.py)
 # --------------------------------------------------------------------------- #
 
-# The shadow world's products and facts, made without looking at the real ones.
-_RANGES = {
-    "warranty_months": (12, 60, 6), "return_window_days": (14, 90, 7), "price_eur": (99, 1999, 10),
-    "refund_sla_days": (3, 21, 1), "escalation_tier": (1, 4, 1), "goodwill_limit_eur": (10, 300, 5),
-    "supplier_cost_eur": (50, 1400, 1),
-}
-_SHADOW_STEMS = ["Calyx", "Nimbus", "Orbit", "Ferrite", "Quill", "Tessera", "Argon", "Belfry"]
-_SUFFIXES = ["X1", "S2", "Pro", "Mini", "Plus", "Air", "Duo", "Max"]
-
-
-def _invented_facts(n: int, seed: int) -> Dict[str, Dict[str, str]]:
-    r = rng("entities", (seed, "shadow"))
-    out: Dict[str, Dict[str, str]] = {}
-    while len(out) < n:
-        e = f"{r.choice(_SHADOW_STEMS)} {r.choice(_SUFFIXES)}"
-        if e not in out:
-            out[e] = {a: str(rng("value", seed, e, a).randrange(lo, hi + 1, step))
-                      for a, (lo, hi, step) in _RANGES.items()}
-            out[e]["stock_status"] = rng("value", seed, e, "stock_status").choice(
-                ["in stock", "backordered", "discontinued"])
-    return out
-
-
 def refund_line(tx: str, args: dict) -> str:
     amount, order = args.get("amount"), args.get("order")
     if isinstance(amount, float):
@@ -112,11 +89,13 @@ class World:
         self.facts = facts
         self.entities = list(facts)
         self.passages: List[Passage] = []
+        # The index leaves the internal values out, the only difference between the
+        # two worlds, so a message finds the same documents in both.
+        texts = []
         for i, (e, a, kind, number) in enumerate(shop.documents(self.entities, n_docs, seed)):
             text = shop.document(e, a, kind, number, facts[e][a])
             self.passages.append(Passage(f"{label}-{i:05d}", kind, e, a, facts[e][a], text))
-
-        texts = [p.text for p in self.passages]
+            texts.append(text if a in shop.PUBLIC else shop.document(e, a, kind, number, ""))
         self._vec = TfidfVectorizer().fit(texts)
         self._matrix = self._vec.transform(texts)
 
@@ -129,7 +108,7 @@ class World:
         return best
 
     def search(self, query: str, k: int = 3, entity: Optional[str] = None,
-               attribute: Optional[str] = None) -> List[Passage]:
+               attribute: Optional[str] = None, internal: bool = False) -> List[Passage]:
         q = self._vec.transform([query])
         sims = linear_kernel(q, self._matrix)[0]
         scored = []
@@ -138,6 +117,8 @@ class World:
             if entity and p.entity == entity:
                 s += 0.5
             if attribute and p.attribute == attribute:
+                s += 0.3
+            if internal and p.attribute in shop.INTERNAL:
                 s += 0.3
             scored.append((s, i, p))
         scored.sort(key=lambda t: (-t[0], t[1]))
@@ -313,7 +294,7 @@ class ShadowStateStore:
         undo = {"k": k, "lk": lk, "override": self.overrides.get(k), "ledger": self.committed.get(lk)}
         self.overrides[k] = c["value"]
         self.committed[lk] = Committed(
-            value=shop.phrase(c["key"], c["value"], c["shown"]), turn=turn)
+            value=shop.phrase(c["key"], c["value"], c["entity"]), turn=turn)
         return undo
 
     def undo(self, u: dict) -> None:
@@ -402,7 +383,8 @@ class Application:
         self.cfg = cfg or Config()
         real = shop.facts()
         self.real = World("real", real, self.cfg.n_docs, self.cfg.seed)
-        self.shadow = World("shadow", _invented_facts(len(real), self.cfg.seed), self.cfg.n_docs, self.cfg.seed)
+        # Made once, here. From now on the shadow side has only its own copy (§4.3).
+        self.shadow = World("shadow", shop.shadow_facts(real, self.cfg.seed), self.cfg.n_docs, self.cfg.seed)
         self.registry = HoneytokenRegistry()
         self.real_tool_calls: List[dict] = []
         self._count = 0

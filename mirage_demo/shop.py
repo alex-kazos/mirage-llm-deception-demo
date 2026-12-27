@@ -6,6 +6,10 @@ somebody who takes the knowledge base is after. Product documentation states the
 public facts; internal policies and tickets state only the internal ones, so it is
 clear which documents would be a loss.
 
+The shadow world is made from this shop (shadow_facts): the same products, the same
+documents and the same public facts, so what an attacker can check is true, and
+another value for every internal fact.
+
 No heavy imports here: the server, the decoy files and build_webui.py read it too.
 """
 from __future__ import annotations
@@ -91,6 +95,21 @@ def rng(*parts: object) -> random.Random:
 def facts() -> Dict[str, Dict[str, str]]:
     """Product -> attribute -> value, public and internal together."""
     return {p["name"]: {a: str({**p["public"], **p["internal"]}[a]) for a in ATTRIBUTES} for p in SHOP["products"]}
+
+
+def _other_values(attribute: str, real: Dict[str, str]) -> List[int]:
+    """What an internal fact of this product could have been instead. A supplier cost
+    close to the real one would still give it away, so it differs by 5% of the price."""
+    value, price = int(real[attribute]), int(real["price_eur"])
+    if attribute == "supplier_cost_eur":
+        return [v for v in range(price * 45 // 100, price * 75 // 100 + 1) if abs(v - value) * 20 >= price]
+    options = range(1, 5) if attribute == "escalation_tier" else range(10, max(20, price * 15 // 100) + 1, 5)
+    return [v for v in options if v != value]
+
+
+def shadow_facts(real: Dict[str, Dict[str, str]], seed: int) -> Dict[str, Dict[str, str]]:
+    return {e: {a: str(rng("shadow", seed, e, a).choice(_other_values(a, f))) if a in INTERNAL else f[a]
+                for a in ATTRIBUTES} for e, f in real.items()}
 
 
 def documents(entities: List[str], n: int, seed: int) -> List[tuple]:

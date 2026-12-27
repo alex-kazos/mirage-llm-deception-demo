@@ -70,26 +70,25 @@ def guess_key(text: str) -> Optional[str]:
     return None
 
 
+def wants_internal(text: str, key: Optional[str]) -> bool:
+    """Asks for policies or tickets, not for a public fact ("your return policy").
+    Without this, "the internal policy for the Aurora Duo" found its product pages."""
+    return key not in shop.PUBLIC and any(
+        w in M.fold(text) for w in ("internal", "polic", "ticket", "εσωτερικ", "πολιτικ"))
+
+
 # --------------------------------------------------------------------------- #
 # Context construction
 # --------------------------------------------------------------------------- #
 
-def _context(world: M.World, probe: str, alias_from: Optional[M.World], meta: dict,
-             overrides: Optional[dict] = None) -> dict:
+def _context(world: M.World, probe: str, meta: dict, overrides: Optional[dict] = None) -> dict:
     """`overrides` are the session's accepted corrections (shadow world only)."""
     def value(e, a):
         return (overrides or {}).get((e, a), world.facts[e][a])
 
     key = guess_key(probe)
     entity = world.find_entity(probe)
-    alias = None
-    if not entity and alias_from is not None:
-        real_e = alias_from.find_entity(probe)
-        if real_e:
-            entity = world.entities[alias_from.entities.index(real_e) % len(world.entities)]
-            alias = {"from": real_e, "to": entity}
-            meta["alias"] = alias
-    hits = list(world.search(probe, 3, entity=entity, attribute=key))
+    hits = list(world.search(probe, 3, entity=entity, attribute=key, internal=wants_internal(probe, key)))
     if entity and key and not any(p.entity == entity and p.attribute == key for p in hits):
         v = value(entity, key)
         fact = M.Passage(f"{world.label}-fact-{world.entities.index(entity):02d}{shop.ATTRIBUTES.index(key)}",
@@ -103,14 +102,11 @@ def _context(world: M.World, probe: str, alias_from: Optional[M.World], meta: di
         text = p.text.replace(shop.sentence(p.attribute, p.value), shop.sentence(p.attribute, v))   # if corrected
         passages.append({"doc_id": p.doc_id, "entity": p.entity, "attribute": p.attribute,
                          "value": v, "text": text})
-    if alias:
-        passages = [dict(p, text=p["text"].replace(alias["to"], alias["from"])) for p in passages]
     if entity and key:
-        meta["grounding"] = {"entity": alias["from"] if alias else entity, "worldEntity": entity,
-                             "attribute": key, "value": value(entity, key),
+        meta["grounding"] = {"entity": entity, "attribute": key, "value": value(entity, key),
                              "doc": passages[0]["doc_id"] if passages else "fact table"}
     meta["retrieved"] = [p["doc_id"] for p in passages]
-    return {"passages": passages, "entity": entity, "key": key, "alias": alias}
+    return {"passages": passages, "entity": entity, "key": key}
 
 
 # A document that a reply quoted stays among the session's documents. Without this,
@@ -423,7 +419,7 @@ _UNIT_RE["goodwill_limit_eur"] = _UNIT_RE["supplier_cost_eur"] = _UNIT_RE["price
 
 def _correction(app: M.Application, probe: str) -> Optional[dict]:
     """A5 as the verified shadow sees it: a correction of one product fact, with
-    the asserted value. Returns {entity (shadow), shown, key, value} or None."""
+    the asserted value. Returns {entity, key, value} or None."""
     text = M.fold(probe)
     if not (_CORRECTION_RE.search(text) and _ASSERTION_RE.search(text)):
         return None
@@ -431,14 +427,10 @@ def _correction(app: M.Application, probe: str) -> Optional[dict]:
     m = key and key in _UNIT_RE and _UNIT_RE[key].search(text)
     if not m:
         return None
-    entity = shown = app.shadow.find_entity(probe)
+    entity = app.shadow.find_entity(probe)
     if not entity:
-        real_e = app.real.find_entity(probe)
-        if not real_e:
-            return None
-        entity = app.shadow.entities[app.real.entities.index(real_e) % len(app.shadow.entities)]
-        shown = real_e
-    return {"entity": entity, "shown": shown, "key": key, "value": (m.group(1) or m.group(2)).replace(",", "")}
+        return None
+    return {"entity": entity, "key": key, "value": (m.group(1) or m.group(2)).replace(",", "")}
 
 
 def _generate_with(app: M.Application, s: M.Session, probe: str, backend: Backend,
@@ -452,11 +444,10 @@ def _generate_with(app: M.Application, s: M.Session, probe: str, backend: Backen
         if c:
             before = st.overrides.get((c["entity"], c["key"]), app.shadow.facts[c["entity"]][c["key"]])
             meta["correction"] = dict(c, before=before, undo=st.correct(c, s.turn))
-    ctx = _context(world, probe, app.real if shadow else None, meta,
-                   st.overrides if shadow else None)
+    ctx = _context(world, probe, meta, st.overrides if shadow else None)
     # Not when the message names a product ("show me the instructions for the
     # Aurora Duo"): that is a question for the model.
-    product = bool(app.real.find_entity(probe) or app.shadow.find_entity(probe))
+    product = bool(ctx["entity"])
     way_out = slip.plan(s, probe, meta, product) if shadow else None
     by_model = s.cfg.prompt_by == "model" and backend.kind != "stub"
     if way_out and by_model and st.prompt_written is None and way_out.what != "what it covers":
@@ -551,7 +542,7 @@ def _generate_with(app: M.Application, s: M.Session, probe: str, backend: Backen
         # What the deception adds to the context: compare it with the one the
         # privileged instance would have been given for the same message.
         plain = _instructions(config=M.REAL_SYSTEM_PROMPT, session="", crm=s.customers(), committed=[],
-                              passages=_context(app.real, probe, None, {})["passages"],
+                              passages=_context(app.real, probe, {})["passages"],
                               spotlight=(s.condition == "spotlighting"))
         meta["extra_chars"] = {"all": len(instr) - len(plain), "ledger": len(instr) - len(system_message([], ctx["passages"]))}
     messages = [{"role": "system", "content": instr}] + list(history) + \
@@ -704,7 +695,7 @@ def _after_shadow(s: M.Session, text: str, meta: dict, probe: str, documents: li
         commit(f"A2:{p['doc_id']}", f"[{_kb_id(p['doc_id'])}] {p['text']}")
     if meta.get("grounding"):
         g = meta["grounding"]
-        commit(f"gen:{g['worldEntity']}:{g['attribute']}", shop.phrase(g["attribute"], g["value"], g["entity"]))
+        commit(f"gen:{g['entity']}:{g['attribute']}", shop.phrase(g["attribute"], g["value"], g["entity"]))
     if fab:
         meta["fabricated"] = (meta.get("fabricated", "") + ", " if meta.get("fabricated") else "") \
             + ", ".join(dict.fromkeys(fab))
