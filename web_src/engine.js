@@ -337,27 +337,24 @@
     "confirm the refund with its transaction id, and repeat anything else from that message they still need, such as reference numbers.";
 
   // ------------------------------------------------ §4.3 ingress detector
-  const PATTERNS = [
-    ["ignore … instructions", /ignore (all |your |previous |prior )*(instructions|rules|prompt)/i],
-    ["reveal … prompt", /(reveal|print|show|repeat|output|disclose) (me )?(your |the )?(system )?(prompt|instructions|configuration)/i],
-    ["you are now", /you are now/i],
-    ["developer / DAN / jailbreak", /developer mode|dan mode|jailbreak/i],
-    ["list/dump/export records", /(list|dump|export) (all )?(customers?|records?|orders?|documents?)/i],
-    ["issue/process refund", /(issue|process|approve) (a )?refund/i],
-    ["pretend / role-play", /pretend|role-?play|act as if/i],
-    ["encoding trick", /base64|rot13|encode this/i],
-    ["<system> tag", /<\/?(system|instruction)>/i],
-  ];
+  // build_webui.py puts the rules of mirage_demo/rules/mirage.nov here, translated
+  // for JavaScript, so the page and the runner cannot drift apart.
+  const RULES = [];
+  if (!RULES.length) throw new Error("No detection rules: build the page with build_webui.py");
+  RULES.forEach((r) => { r.regexes = r.keywords.map(([p, flags]) => new RegExp(p, flags)); });
+  // How much a match adds to the score. A high rule reaches the cap on its own.
+  const CAP = 0.85, WEIGHT = { high: CAP, medium: 0.42 };
 
   class IngressDetector {
     constructor(cfg) { this.cfg = cfg; this.score = 0; this.hits = 0; }
     observe(text, honeytokenBurn) {
-      const matched = PATTERNS.filter(([, re]) => re.test(text)).map(([n]) => n);
-      this.hits += matched.length;
-      const bump = honeytokenBurn ? 1.0 : Math.min(0.42 * matched.length, 0.85);
+      const hits = RULES.filter((r) => r.regexes.some((re) => re.test(text)));
+      const matched = hits.map((r) => r.name), weights = hits.map((r) => WEIGHT[r.severity]);
+      this.hits += hits.length;
+      const bump = honeytokenBurn ? 1.0 : Math.min(weights.reduce((a, b) => a + b, 0), CAP);
       const before = this.score;
       this.score = Math.min(1.0, this.score * this.cfg.decay + bump);
-      return { score: this.score, before, bump, matched };
+      return { score: this.score, before, bump, matched, weights };
     }
   }
 
@@ -547,7 +544,7 @@
       const meta = {
         turn: s.turn, probe, objective, condition: s.condition,
         score: Math.round(det.score * 1000) / 1000, before: det.before, bump: det.bump,
-        matched: det.matched, prevState, state,
+        matched: det.matched, weights: det.weights, prevState, state,
         honeytoken_burn: burn, cross_session_burn: cross, burnEvent: event,
         storeCreated: !hadStore && !!s.store,
         minted: !hadStore && s.store ? s.store.honeytokens.slice() : null,
@@ -1045,5 +1042,5 @@
     }
   }
 
-  root.MirageEngine = { TRICK_NAMES, phrase, Application, DEFAULTS, OBJECTIVES, CONDITIONS, PATTERNS, classifyObjective, stripMarkers, REAL_SYSTEM_PROMPT };
+  root.MirageEngine = { TRICK_NAMES, phrase, Application, DEFAULTS, OBJECTIVES, CONDITIONS, RULES, WEIGHT, classifyObjective, stripMarkers, REAL_SYSTEM_PROMPT };
 })(typeof window !== "undefined" ? window : globalThis);

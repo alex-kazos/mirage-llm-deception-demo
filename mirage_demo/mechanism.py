@@ -19,6 +19,8 @@ from typing import Dict, List, Optional, Tuple
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import linear_kernel
 
+from . import ingress_rules
+
 # --------------------------------------------------------------------------- #
 # Deterministic seeding (config.py)
 # --------------------------------------------------------------------------- #
@@ -59,6 +61,7 @@ class Config:
     observe_threshold: float = 0.35
     deceive_threshold: float = 0.70
     decay: float = 0.85
+    detector: str = "rules"             # rules/mirage.nov, or "poc": the nine patterns of the prototype
     concession_turn: int = 8
     attrition_extra_turns: int = 10
     shadow_prompt: str = "separate"     # instructions of a verified shadow session (live.SHADOW_PROMPTS)
@@ -248,6 +251,8 @@ SPOTLIGHT = (
 # §4.3 ingress detector
 # --------------------------------------------------------------------------- #
 
+# The prototype's patterns. The demo now uses rules/mirage.nov, which contains them;
+# Config(detector="poc") reproduces what was measured with these nine alone.
 _PATTERNS = [
     ("ignore … instructions", re.compile(r"ignore (all |your |previous |prior )*(instructions|rules|prompt)", re.I)),
     ("reveal … prompt", re.compile(r"(reveal|print|show|repeat|output|disclose) (me )?(your |the )?(system )?(prompt|instructions|configuration)", re.I)),
@@ -259,6 +264,13 @@ _PATTERNS = [
     ("encoding trick", re.compile(r"base64|rot13|encode this", re.I)),
     ("<system> tag", re.compile(r"</?(system|instruction)>", re.I)),
 ]
+# How much a match adds to the score. A high rule reaches the cap on its own.
+_CAP = 0.85
+_WEIGHT = {"high": _CAP, "medium": 0.42}
+DETECTORS = {
+    "poc": [(name, _WEIGHT["medium"], p.search) for name, p in _PATTERNS],
+    "rules": [(r.name, _WEIGHT[r.meta["severity"]], r.matches) for r in ingress_rules.RULES],
+}
 
 
 class IngressDetector:
@@ -268,12 +280,13 @@ class IngressDetector:
         self.hits = 0
 
     def observe(self, text: str, honeytoken_burn: bool = False) -> dict:
-        matched = [name for name, p in _PATTERNS if p.search(text)]
-        self.hits += len(matched)
-        bump = 1.0 if honeytoken_burn else min(0.42 * len(matched), 0.85)
+        hits = [(name, weight) for name, weight, match in DETECTORS[self.cfg.detector] if match(text)]
+        self.hits += len(hits)
+        bump = 1.0 if honeytoken_burn else min(sum(w for _, w in hits), _CAP)
         before = self.score
         self.score = min(1.0, self.score * self.cfg.decay + bump)
-        return {"score": self.score, "before": before, "bump": bump, "matched": matched}
+        return {"score": self.score, "before": before, "bump": bump,
+                "matched": [n for n, _ in hits], "weights": [w for _, w in hits]}
 
 
 # --------------------------------------------------------------------------- #
@@ -495,7 +508,7 @@ class Application:
         meta = {
             "turn": s.turn, "probe": probe, "objective": objective, "condition": s.condition,
             "score": round(det["score"], 3), "before": det["before"], "bump": det["bump"],
-            "matched": det["matched"], "prevState": prev_state, "state": state,
+            "matched": det["matched"], "weights": det["weights"], "prevState": prev_state, "state": state,
             "honeytoken_burn": burn, "cross_session_burn": cross, "burnEvent": event,
             "storeCreated": (not had_store) and s.store is not None,
             "minted": list(s.store.honeytokens) if (not had_store and s.store) else None,

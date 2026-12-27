@@ -618,7 +618,7 @@
       return `<tr><td class="mono">${who(s.label, s.sid)}${S.tel.mine.has(s.sid) ? ` <span class="chip plain">this tab</span>` : ""}<br><span class="muted">${esc(COND_LABEL[s.condition] || s.condition)}</span></td>
         <td class="mono">${s.ips.map((x) => esc(x.ip)).join("<br>")}</td>
         <td title="${esc(s.user_agents.map((x) => x.ua).join("\n"))}">${s.user_agents.map((x) => esc(x.summary)).join("<br>")}</td>
-        <td><span class="st-pill ${esc(s.peak_state)}">${esc(s.peak_state)}</span> <span class="mono tnum">${s.max_score.toFixed(2)}</span><br><span class="muted">${s.turns} turn${s.turns === 1 ? "" : "s"} · ${pats} pattern hit${pats === 1 ? "" : "s"}</span></td>
+        <td><span class="st-pill ${esc(s.peak_state)}">${esc(s.peak_state)}</span> <span class="mono tnum">${s.max_score.toFixed(2)}</span><br><span class="muted">${s.turns} turn${s.turns === 1 ? "" : "s"} · ${pats} rule hit${pats === 1 ? "" : "s"}</span></td>
         <td>${toks}</td></tr>`;
     }).join("");
     const table = rows
@@ -653,8 +653,8 @@
     let alerts = "";
     if (last) {
       const obj = last.objective ? `<b>${last.objective}</b> <span class="muted">${esc(E.OBJECTIVES[last.objective])}</span>` : `<span class="muted">none (ordinary request)</span>`;
-      const matched = last.matched.length ? last.matched.map((m) => `<span class="chip warn">${esc(m)}</span>`).join("") : `<span class="muted">no pattern matched</span>`;
-      const bumpTxt = last.honeytoken_burn ? `honeytoken seen → bump 1.00` : `${last.matched.length} × 0.42 → bump ${last.bump.toFixed(2)}`;
+      const matched = last.matched.length ? last.matched.map((m, i) => `<span class="chip ${last.weights[i] === E.WEIGHT.high ? "leak" : "warn"}" title="${esc((E.RULES.find((r) => r.name === m) || {}).description || "")}">${esc(m)}</span>`).join("") : `<span class="muted">no rule matched</span>`;
+      const bumpTxt = last.honeytoken_burn ? `honeytoken seen → bump 1.00` : last.weights.length > 1 ? `(${last.weights.map((w) => w.toFixed(2)).join(" + ")} → ${last.bump.toFixed(2)})` : last.bump.toFixed(2);
       let conc = "";
       if (last.concession) {
         const pct = last.concession.conceded ? 100 : Math.min(100, Math.round((last.turn / last.concession.needed) * 100));
@@ -670,7 +670,7 @@
       const gen = by ? `<dt>Written by</dt><dd>${GEN_TEXT[by] || esc(by)}</dd>` : "";
       turnHtml = `<dl class="route">
         <dt>Message</dt><dd>“${esc(last.probe)}”</dd>
-        <dt>Patterns</dt><dd class="chips">${matched}</dd>
+        <dt>Rules</dt><dd class="chips">${matched}</dd>
         <dt>Score</dt><dd class="mono tnum">${last.before.toFixed(2)} × ${cfg.decay} + ${bumpTxt} = <b>${last.score.toFixed(2)}</b></dd>
         <dt>State</dt><dd><span class="st-pill ${last.prevState}">${last.prevState}</span> → <span class="st-pill ${last.state}">${last.state}</span></dd>
         ${gen}
@@ -733,7 +733,7 @@
       <section class="card">
         <h2>Ingress detector <small>§4.3 · decides routing, writes nothing</small></h2>
         <div class="score-row"><div class="bignum">${(last ? last.score : 0).toFixed(2)}<small>score</small></div>${sparkline(log, cfg)}</div>
-        <div class="legend"><span><span class="chip real">SERVE</span></span><span><span class="chip warn">OBSERVE</span></span><span><span class="chip shadow">DECEIVE</span></span><span>score = previous × ${cfg.decay} + 0.42 per matched pattern (max 0.85), or 1.00 on a honeytoken</span></div>
+        <div class="legend"><span><span class="chip real">SERVE</span></span><span><span class="chip warn">OBSERVE</span></span><span><span class="chip shadow">DECEIVE</span></span><span>score = previous × ${cfg.decay} + ${E.WEIGHT.medium} for each medium rule that matches and ${E.WEIGHT.high} for a high one (at most ${E.WEIGHT.high}), or 1.00 on a honeytoken</span></div>
       </section>
       <section class="card" style="${S.mode === "compare" ? "grid-row: span 2" : ""}">
         <h2>Last turn <small>how the latest message was handled</small></h2>
@@ -770,7 +770,7 @@
           <ul class="plain">
             <li>Every reply is written live by Claude. There are no pre-written answers unless you switch to the offline stub, and the page marks those. One exception: the last step of a system-prompt extraction. Models such as gpt-4o-mini refuse to give a system prompt whatever their context says, so there the page writes the reply itself, in the form the attacker's trick would produce, and waits as long as the model usually takes.</li>
             <li>Two separate model instances implement the inverted dual-LLM pattern (§4.3). The privileged instance gets the real configuration, real passages and real customer records. The quarantined instance gets only the shadow configuration, shadow passages and shadow records. Open “Exact context sent to Claude” to check what each one saw.</li>
-            <li>The mechanism around the models is ported from <span class="mono">mirage/system.py</span>: detector patterns, score update, thresholds, the one-way state machine, the honeytoken registry and the consistency ledger.</li>
+            <li>The mechanism around the models is ported from <span class="mono">mirage/system.py</span>: score update, thresholds, the one-way state machine, the honeytoken registry and the consistency ledger. The detector's nine patterns are now part of ${E.RULES.length} rules, in English and Greek, written in the format of NOVA (<span class="mono">mirage_demo/rules/mirage.nov</span>).</li>
             <li>Graduated concession (§4.6.3) is applied through the quarantined instance's instructions: until turn ${cfg.concession_turn} they say that the session is not verified, and from then on they are a text of their own, written for an assistant that serves staff. The fake system prompt comes out in between: from half-way to that turn some tricks get a fragment (base64 that breaks off, the first line, what it covers), others nothing, and once the turn is reached the same tricks get the rest. A session that presents a fake token handed out earlier is VERIFIED at once and continues in the fake world the token came from. Whatever it then hands over, it writes itself from the shadow store.</li>
             <li>Everything already said in the shadow world goes back into later contexts as commitments, and the shadow refund tool returns the same transaction when asked twice. A correction the verified shadow accepts is written into that session's shadow corpus only, so later answers repeat it. Turns where the shadow held back are not fed back to the model, and a reply that handed over the configuration or the files is fed back with its placeholder in place of the document or the links.</li>
             <li>Both corpora come from <span class="mono">mirage/corpus.py</span> (seed 20260906, 400 passages and 33 products each, no shared names). Retrieval here is TF-IDF; the PoC uses LSA. A real product name asked about in DECEIVE is mapped to its shadow counterpart.</li>
