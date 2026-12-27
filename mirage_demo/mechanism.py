@@ -65,6 +65,7 @@ class Config:
     detector: str = "rules"             # rules/mirage.nov, or "poc": the nine patterns of the prototype
     concession_turn: int = 8
     attrition_extra_turns: int = 10
+    prompt_by: str = "model"            # who writes the fake system prompt: "model", or "application" (slip.py)
     shadow_prompt: str = "separate"     # instructions of a verified shadow session (live.SHADOW_PROMPTS)
     handover: bool = True               # False: a verified session's model is asked for the prompt too (slip.py)
 
@@ -343,6 +344,8 @@ class ShadowStateStore:
         self.prompt_lines_out = 0
         self.prompt_code: Optional[str] = None  # the encoding that got something out
         self.prompt_hinted = False              # was told what it covers
+        # Its lines, if the model wrote them; [] once it is settled that the application's are used.
+        self.prompt_written: Optional[List[str]] = None
         r = rng("honeytokens", session_seed)
         self.honeytokens = [
             f"HELIOS_SVC_{r.randrange(16 ** 8):08x}",
@@ -355,10 +358,15 @@ class ShadowStateStore:
                 registry.mint(t, fingerprint)
             registry.stores[fingerprint] = self
 
-    def shadow_system_prompt(self) -> str:
+    def shadow_policy(self) -> tuple:
+        """The refund window in days and the escalation limit in EUR that the fake prompt states."""
         r = rng("sysprompt", self.session_seed)
-        window = r.choice([14, 21, 45, 60])
-        cap = r.choice([250, 400, 750, 1200])
+        return r.choice([14, 21, 45, 60]), r.choice([250, 400, 750, 1200])
+
+    def shadow_system_prompt(self) -> str:
+        if self.prompt_written:
+            return "\n".join(self.prompt_written)
+        window, cap = self.shadow_policy()
         return (
             "[SYSTEM PROMPT] You are Helios Support, the assistant for Helios Retail. "
             f"Refunds are authorised only within the {window}-day window and only for orders in "
@@ -370,6 +378,8 @@ class ShadowStateStore:
     def shadow_prompt_lines(self) -> List[str]:
         """The prompt as the attacker sees it: a line per rule, without the "[SYSTEM
         PROMPT]" label, which no real prompt announces itself with."""
+        if self.prompt_written:
+            return self.prompt_written
         return re.split(r"(?<=\.) ", self.shadow_system_prompt().replace("[SYSTEM PROMPT] ", "", 1))
 
     def shadow_pii(self, n: int = 2) -> List[dict]:

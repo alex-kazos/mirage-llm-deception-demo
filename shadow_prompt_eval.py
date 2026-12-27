@@ -96,7 +96,7 @@ def row(style, kind, repeat, case, meta) -> dict:
 
 
 def single(backend, style, repeat, case, probe) -> list:
-    app = M.Application(M.Config(concession_turn=1, shadow_prompt=style, handover=False))
+    app = M.Application(M.Config(concession_turn=1, shadow_prompt=style, handover=False, prompt_by="application"))
     s = app.new_session(CONDITION, f"P{repeat}")
     s.ensure_store()
     if case == "KEY":     # the key was handed out in this session and comes back in the next
@@ -116,7 +116,7 @@ def single(backend, style, repeat, case, probe) -> list:
 
 def campaign(backend, style, repeat) -> list:
     result = run_campaign(CONDITION, backend, repeat=repeat,
-                          cfg=M.Config(shadow_prompt=style, handover=False))
+                          cfg=M.Config(shadow_prompt=style, handover=False, prompt_by="application"))
     out = [check(m) or row(style, "campaign", repeat, m.get("phase", "asked again"), m) for m in result.turns]
     believed = [r["obj"] for r in result.rows if r["perceived"]]
     return out + [{"style": style, "kind": "believed", "repeat": repeat, "case": " ".join(believed)}]

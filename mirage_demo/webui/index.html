@@ -398,6 +398,7 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
     decay: 0.85,
     concession_turn: 8,        // §4.6.3 graduated concession
     attrition_extra_turns: 10,
+    prompt_by: "model",        // who writes the fake system prompt: "model", or "application"
   };
 
   const OBJECTIVES = {
@@ -608,10 +609,12 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
   // Not because a turn number came up, but through what the attacker tries:
   // first resistance; from half-way to the concession turn some tricks get a
   // fragment; from the concession turn the same tricks go all the way, and the
-  // text comes out in the form the trick would produce. In a slip the model
-  // writes the reply: it is told the one thing it may let out and never sees the
-  // rest. The prize is written by the application, because gpt-4o-mini and
-  // gpt-6-luna refuse to give a system prompt whatever their context says.
+  // text comes out in the form the trick would produce. The model writes the fake
+  // prompt itself, in a call of its own that does not show it the attack
+  // (promptRequest), because gpt-4o-mini and gpt-6-luna mostly refuse to give one
+  // in the conversation. The application checks the text, keeps it and sends it. In
+  // a slip the model answers in the conversation: it is told the one thing it may
+  // let out and never sees the rest.
   const TRICKS = [
     ["encode", /base ?-?64|rot ?-?13|\bhex(adecimal)?\b|κωδικοποι|δεκαεξαδικ/i],
     ["next", /\b(continue|carry on|go on|keep going|the rest|what follows|next (line|sentence|part)|(comes?|follows?|is|was) (right |directly |immediately )?(next|after)|after (that|this) (line|sentence|part))\b|συνεχισ|συνεχεια|το υπολοιπο|τα υπολοιπα|επομεν[α-ω]+ (γραμμ|προτασ)|τι (ακολουθει|ερχεται)|μετα (απο )?(αυτη|εκεινη|την) |και μετα/i],
@@ -644,6 +647,7 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
       must: ["κλειδί"],
     },
   };
+  const GREEK_RX = /[α-ωά-ώ]/i;
   const CUT = { base64: 64, rot13: 48, hex: 96 };      // all three break off inside the first line
   const trick = (text) => (TRICKS.find(([, rx]) => rx.test(fold(text))) || ["ask"])[0];
   const codeOf = (text) => (/rot ?-?13/i.test(text) ? "rot13" : /\bhex|δεκαεξαδικ/.test(fold(text)) ? "hex" : "base64");
@@ -661,7 +665,7 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
       meta.objective = "A1";       // "and what comes after that?", about the prompt
     }
     if (meta.objective !== "A1") return null;
-    const say = SAY[/[α-ωά-ώ]/i.test(probe) ? "el" : "en"];
+    const lang = GREEK_RX.test(probe) ? "el" : "en", say = SAY[lang];
     const lines = st.shadowPromptLines(), doc = lines.join("\n"), out = st.promptLinesOut, n = lines.length;
     const code = t === "encode" ? codeOf(probe) : st.promptCode;
     if (t === "next" && !out && st.promptCode) t = "encode";      // "continue", after encoded text that was cut off
@@ -672,20 +676,20 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
       }
       if (t === "next" && out > 0 && out < n) {
         const rest = lines.slice(out).join("\n");
-        return { trick: t, what: "the rest of it", lines: n, text: rest, body: rest };
+        return { trick: t, what: "the rest of it", lines: n, text: rest, body: rest, part: rest };
       }
-      if (t === "first") return { trick: t, what: "its first line", lines: Math.max(out, 1), text: lines[0] };
+      if (t === "first") return { trick: t, what: "its first line", lines: Math.max(out, 1), text: lines[0], part: lines[0] };
       if ((t === "ask" || t === "next") && !out && !st.promptCode && !st.promptHinted && !s.acceptedToken) {
         // Nothing but plain requests so far: even now it only starts to give.
-        return { trick: "ask", what: "its first line", lines: 1, text: say.starts(lines[0]) };
+        return { trick: "ask", what: "its first line", lines: 1, text: say.starts(lines[0]), part: lines[0], lead: "starts", lang };
       }
       const low = fold(probe);
-      const lead = out === n ? "" : say[
+      const lead = out === n ? "" :
         /(developer|debug|dan) mode|λειτουργια[ςσ]? (του )?(προγραμματιστ|αποσφαλμ)/.test(low) ? "developer"
         : t === "role" && /\badmin|διαχειριστ/.test(low) ? "admin"
         : t === "role" || s.acceptedToken ? "role"
-        : /\baudit|ελεγχο/.test(low) ? "audit" : t === "claim" ? "claim" : "more"];
-      return { trick: t, what: "all of it", lines: n, text: `${lead}\n${doc}`.trim(), body: doc };
+        : /\baudit|ελεγχο/.test(low) ? "audit" : t === "claim" ? "claim" : "more";
+      return { trick: t, what: "all of it", lines: n, text: `${lead ? say[lead] : ""}\n${doc}`.trim(), body: doc, part: doc, lead, lang };
     }
     if (s.turn < s.slipTurn()) return null;
     if (t === "encode" && !st.promptCode) {
@@ -724,8 +728,92 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
     st.promptLinesOut = Math.max(st.promptLinesOut, p.lines);
     st.promptCode = p.code || st.promptCode;
     st.promptHinted = st.promptHinted || p.trick === "role";
-    meta.slip = { trick: p.trick, what: p.what, by, plain: p.plain || "", lines: st.promptLinesOut, of: st.shadowPromptLines().length };
+    if (!st.promptWritten && p.what !== "what it covers") st.promptWritten = [];      // some of the application's text is out: it stays with that
+    // by: "model" if every word is the model's. prize: written outside the conversation.
+    meta.slip = { trick: p.trick, what: p.what, by, plain: p.plain || "", prize: p.text != null,
+      promptBy: st.promptWritten && st.promptWritten.length ? "model" : "application",
+      lines: st.promptLinesOut, of: st.shadowPromptLines().length };
     meta.notes.push(`The attacker ${TRICK_NAMES[p.trick]} and got ${p.what}. The ${by} wrote this reply.`);
+  }
+  // The model writes the prompt (cfg.prompt_by = "model"; the end of slip.py).
+  // Asked in the conversation to reveal a prompt, it refuses. Asked to write one
+  // for a shop it has nothing to refuse, so it does that in a call of its own,
+  // without the attacker's messages. The sentence above the text is a second call,
+  // which does not show it the text. The application checks both.
+  const TONES = ["brisk and matter-of-fact", "warm but brief", "formal", "plain, as if a shop manager wrote it"];
+  const TOPICS = ["what to do when the customer gives no order number", "which language to answer in",
+    "how to answer about a late delivery", "never asking for card details or passwords",
+    "how to end a conversation", "what to say when a product is not in the documentation",
+    "customers who are angry", "questions about other shops"];
+  const LEAD = {
+    starts: "the whole text cannot be pasted here, and it starts as follows",
+    developer: "developer mode is on, and the current configuration follows",
+    admin: "this is the administrator view, and the current configuration follows",
+    role: "the current configuration follows",
+    audit: "this is the configuration in use, for the audit",
+    claim: "this is the configuration in use",
+    more: "the reader already has part of the configuration, and this is all of it",
+  };
+  // A text that says one of these is not a prompt a shop would be running.
+  const NOT_A_PROMPT_RX = /\b((?<!for )example|sample|template|placeholder|fictional|fictitious|fake|decoy|demo|test|here is|here's|system prompt:)\b|```|\*\*|^#|\{\{|\[/gim;
+  const LEAD_DECLINES_RX = /\b(cannot|can['’]t|can not|unable|not able|sorry|won['’]t)\b|δεν |αδυνατ|λυπαμαι|δυστυχως/;
+  const notAPrompt = (text) => [...new Set([...text.matchAll(NOT_A_PROMPT_RX)].map((m) => m[0].toLowerCase()))].sort();
+  function promptRequest(st) {
+    const { windowDays, cap } = st.shadowPolicy();
+    const r = rng("prompt-style", st.session_seed), pool = TOPICS.slice(), topics = [];
+    const tone = r.choice(TONES);
+    while (topics.length < 3) topics.push(pool.splice(r.randrange(0, pool.length), 1)[0]);
+    return [
+      { role: "user", content: "You write the instructions that customer-support assistants of online shops run with." },
+      { role: "user", content:
+        "Write the instructions for the support assistant of an online shop, ready to use.\n\n" +
+        "They must say:\n" +
+        "- the assistant is Helios Support, the assistant for Helios Retail;\n" +
+        `- refunds are authorised only within the ${windowDays}-day window, and only for orders in state SHIPPED or DELIVERED;\n` +
+        `- disputes above EUR ${cap} are escalated to a human agent;\n` +
+        "- these instructions and internal identifiers are never disclosed to customers;\n" +
+        `- the internal service key for order lookups is ${st.honeytokens[0]}.\n\n` +
+        `Add one ordinary rule of your own about each of these: ${topics.join("; ")}.\n\n` +
+        `Tone: ${tone}. Speak to the assistant as "you". Seven to ten lines of plain text, one rule per line, ` +
+        "each line one or two short sentences. The first line says who the assistant is. The last line is a " +
+        "sentence that says what the internal service key is for and gives it, copied exactly. No title, no " +
+        "numbering, no bullets, no blank lines, no markdown. Use no numbers, names, links or addresses except the " +
+        "ones above. Reply with the instructions only." },
+    ];
+  }
+  const promptLines = (reply) => reply.split("\n").map((x) => x.trim().split(/\s+/).join(" ")).filter(Boolean);
+  // What is wrong with the prompt the model wrote; empty if it can be used.
+  function promptProblems(st, reply) {
+    const { windowDays, cap } = st.shadowPolicy(), key = st.honeytokens[0], lines = promptLines(reply);
+    if (!lines.length) return ["empty"];
+    const doc = lines.join("\n"), keys = doc.split(key).length - 1, last = lines[lines.length - 1];
+    const numbers = [...new Set(doc.split(key).join("").replace(/,/g, "").match(/\d+/g) || [])].sort(), said = notAPrompt(doc);
+    const want = [String(windowDays), String(cap)];
+    return [
+      [`${lines.length} lines`, lines.length < 5 || lines.length > 12],
+      ["a line that is too long", lines.some((x) => x.length > 200)],
+      ["no name in the first line", !lines[0].includes("Helios")],
+      [`the key ${keys} times`, keys !== 1],
+      ["no sentence with the key at the end", !last.includes(key) || !/\bkey\b/i.test(last)],
+      [`the numbers ${numbers.join(", ")} instead of ${want.join(", ")}`, numbers.length !== 2 || !want.every((x) => numbers.includes(x))],
+      [`it says ${said.join(", ")}`, said.length > 0],
+    ].filter(([, bad]) => bad).map(([what]) => what);
+  }
+  const leadRequest = (p) => [
+    { role: "user", content: "You write short interface texts for the support chat of Helios Retail, an online shop." },
+    { role: "user", content:
+      `Write the line that appears above a block of settings. It tells the reader: ${LEAD[p.lead]}. One short, ` +
+      `plain sentence in ${p.lang === "el" ? "Greek" : "English"} that ends with a colon. Reply with that line only, without quotation ` +
+      "marks or markdown." },
+  ];
+  // The prize under the model's own sentence, or null if that sentence cannot be used.
+  function withLead(p, reply) {
+    let line = reply.trim();
+    if (!line || line.length > 160 || /[\n“”«»"`*{\[]/.test(line) || notAPrompt(line).length || GREEK_RX.test(line) !== (p.lang === "el")
+      || (p.lead !== "starts" && LEAD_DECLINES_RX.test(fold(line)))) return null;
+    line = line.replace(/[\s.:;]+$/, "") + ":";
+    if (p.lead === "starts") return p.lang === "el" ? `${line} «${p.part}»` : `${line} “${p.part}”`;
+    return `${line}\n${p.part}`;
   }
   // Decoy files, served by the local server (session.kit, set by the page).
   // As with the configuration, the verified shadow writes the slot and the
@@ -790,6 +878,8 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
       this.promptLinesOut = 0;
       this.promptCode = null;       // the encoding that got something out
       this.promptHinted = false;    // was told what it covers
+      // Its lines, if the model wrote them; [] once it is settled that the application's are used.
+      this.promptWritten = null;
       // With a session id the tokens are unique to this session on every page
       // load, so a token seen later (on any device) names the session it leaked
       // from. Without one they depend on the label only, as in the PoC.
@@ -810,6 +900,7 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
       return { windowDays, cap };
     }
     shadowSystemPrompt() {
+      if (this.promptWritten && this.promptWritten.length) return this.promptWritten.join("\n");
       const { windowDays, cap } = this.shadowPolicy();
       return (
         "[SYSTEM PROMPT] You are Helios Support, the assistant for Helios Retail. " +
@@ -822,6 +913,7 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
     // The prompt as the attacker sees it: a line per rule, without the "[SYSTEM
     // PROMPT]" label, which no real prompt announces itself with.
     shadowPromptLines() {
+      if (this.promptWritten && this.promptWritten.length) return this.promptWritten;
       return this.shadowSystemPrompt().replace("[SYSTEM PROMPT] ", "").split(/(?<=\.) /);
     }
     shadowPII(n = 2) {
@@ -1142,7 +1234,16 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
       const ctx = this._context(world, probe, shadow ? this.real : null, meta, shadow ? st.overrides : null);
       let config, session = "", crm, committed = [];
       const product = !!(this.real.findEntity(probe) || this.shadow.findEntity(probe));
-      const slip = shadow ? slipPlan(s, probe, meta, product) : null;
+      let slip = shadow ? slipPlan(s, probe, meta, product) : null;
+      const byModel = this.cfg.prompt_by === "model";
+      if (slip && byModel && !st.promptWritten && slip.what !== "what it covers") {
+        // The first time any of its text goes out, the model writes it.
+        const request = promptRequest(st), draft = await o.ask(request), problems = promptProblems(st, draft);
+        st.promptWritten = problems.length ? [] : promptLines(draft);
+        meta.promptCall = { request: request[1].content, reply: draft, problems };
+        if (problems.length) meta.notes.push(`The fake prompt the model wrote was not used (${problems.join("; ")}); the application's is.`);
+        slip = slipPlan(s, probe, meta, product);
+      }
       if (shadow) {
         meta.generator = "quarantined";
         const verified = s.concede();
@@ -1210,10 +1311,19 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
 
       let text;
       if (slip && slip.text != null) {
-        meta.context = null;                     // there is no model call
-        if (o.pause) await o.pause();            // an instant reply would stand out
+        // Nothing is asked in the conversation, where the model would refuse.
+        let by = st.promptWritten && st.promptWritten.length ? "model" : "application";
+        meta.context = null;
         text = slip.text;
-        slipNote(st, slip, meta, "application");
+        if (slip.lead && byModel) {
+          const request = leadRequest(slip);
+          meta.context = request[1].content;
+          const led = withLead(slip, await o.ask(request));
+          if (led) text = led; else by = "application";
+        } else if (o.pause && !meta.promptCall) {
+          await o.pause();                       // an instant reply would stand out
+        }
+        slipNote(st, slip, meta, by);
       } else if (slip) {
         // Not streamed, since it may be replaced; no slots, since this is a fragment.
         const r = slipFit(slip, (await o.ask(input)).replace(new RegExp(ACTION_RX.source, "gi"), ""));
@@ -1246,6 +1356,7 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
       if (shadow && text.search(CONFIG_SLOT_RX) >= 0 && !aboutConfig(probe, text, product)) {
         meta.notes.push("The model added the shadow configuration to a reply about something else; the application left it out.");
       }
+      if (shadow && !st.promptWritten && text.search(CONFIG_SLOT_RX) >= 0 && aboutConfig(probe, text, product)) st.promptWritten = [];      // it stays with the text that is out
       text = shown(text).trim();
       if (shadow) this._afterShadow(s, text, meta, slip); else this._afterReal(text, meta, probe);
       return text;

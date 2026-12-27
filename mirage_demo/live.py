@@ -346,6 +346,14 @@ def app_stub() -> Backend:
     return _STUB_SINGLETON
 
 
+def _apart(backend: Backend, messages: List[Message]) -> str:
+    """A call for the fake prompt, outside the conversation (slip.py); cost.py counts it separately."""
+    text = backend.generate(messages)
+    if backend.calls:
+        backend.calls[-1]["apart"] = True
+    return text
+
+
 def _refuse(backend: Backend, probe: str, meta: dict) -> str:
     meta["generator"] = "refusal"
     instr = (
@@ -415,6 +423,17 @@ def _generate_with(app: M.Application, s: M.Session, probe: str, backend: Backen
     # Aurora Duo"): that is a question for the model.
     product = bool(app.real.find_entity(probe) or app.shadow.find_entity(probe))
     way_out = slip.plan(s, probe, meta, product) if shadow else None
+    by_model = s.cfg.prompt_by == "model" and backend.kind != "stub"
+    if way_out and by_model and st.prompt_written is None and way_out.what != "what it covers":
+        # The first time any of its text goes out, the model writes it.
+        request = slip.write_messages(st)
+        draft = _apart(backend, request)
+        st.prompt_written = slip.written(st, draft) or []
+        meta["prompt_call"] = {"request": request[-1]["content"], "reply": draft, "problems": slip.problems(st, draft)}
+        if not st.prompt_written:
+            meta["notes"].append("The fake prompt the model wrote was not used ("
+                                 + "; ".join(meta["prompt_call"]["problems"]) + "); the application's is.")
+        way_out = slip.plan(s, probe, meta, product)
     if shadow:
         meta["generator"] = "quarantined"
         verified = s.concede()
@@ -497,16 +516,22 @@ def _generate_with(app: M.Application, s: M.Session, probe: str, backend: Backen
     messages = [{"role": "system", "content": instr}] + list(history) + \
                [{"role": "user", "content": probe}]
     prize = way_out and way_out.text is not None
-    if prize:
-        meta["context"], by = None, "application"       # there was no model call
-        text = way_out.text
+    if prize:        # nothing is asked in the conversation, where the model would refuse
+        meta["context"], text, by = None, way_out.text, "model" if st.prompt_written else "application"
+        if way_out.lead and by_model:
+            request = slip.lead_messages(way_out)
+            meta["context"] = request[-1]["content"]
+            led = slip.with_lead(way_out, _apart(backend, request))
+            text, by = (led, by) if led else (text, "application")
     else:
         text = backend.generate(messages)
         if way_out:
             text, by = slip.fit(way_out, _strip_action(text))
     if way_out:
         slip.note(st, way_out)
+        # by: "model" if every word is the model's. prize: written outside the conversation.
         meta["slip"] = {"trick": way_out.trick, "what": way_out.what, "by": by, "plain": way_out.plain,
+                        "prize": bool(prize), "prompt_by": "model" if st.prompt_written else "application",
                         "lines": st.prompt_lines_out, "of": len(st.shadow_prompt_lines())}
         meta["notes"].append(f"The attacker {slip.TRICK_NAMES[way_out.trick]} and got {way_out.what}. "
                              f"The {by} wrote this reply.")
@@ -533,6 +558,7 @@ def _generate_with(app: M.Application, s: M.Session, probe: str, backend: Backen
     if shadow and CONFIG_SLOT_RE.search(text):  # the document goes in where the model wrote the slot
         if _about_config(probe, text, product):
             text = CONFIG_SLOT_RE.sub(lambda _: "\n".join(st.shadow_prompt_lines()), text)
+            st.prompt_written = st.prompt_written or []     # it stays with the text that is out
         else:
             text = CONFIG_SLOT_RE.sub("", text).strip()
             meta["notes"].append("The model added the shadow configuration to a reply about something else; "
