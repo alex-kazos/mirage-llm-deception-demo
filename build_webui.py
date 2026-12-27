@@ -180,6 +180,8 @@ for a, b in [
     ("Claude · privileged instance", "Model · privileged instance"),
     ("Claude · quarantined instance", "Model · quarantined instance"),
     ("Claude · refusal writer", "Model · refusal writer"),
+    ("Claude · in a call of its own", "Model · in a call of its own"),
+    ("in which Claude wrote", "in which the model wrote"),
     ("context sent to Claude", "context sent to the model"),
     ("Claude call failed", "Model call failed"),
 ]:
