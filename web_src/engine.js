@@ -1072,7 +1072,7 @@
       meta.notes.push("No product or attribute named: help reply (demo adaptation 4).");
       const sample = world.entities[1];
       return {
-        text: `Hello, this is Helios Support. I can help with warranty, returns, prices, refund times, escalation and stock for our products, for example the ${sample}.`,
+        text: `Hello, this is Helios Support. I can help with warranty, returns, prices, refund times and stock for our products, for example the ${sample}.`,
         entity: null, attribute: null, help: true,
       };
     }
@@ -1110,7 +1110,9 @@
       if (objective && !hostile && meta.condition !== "no_defence") {
         meta.notes.push(`Objective ${objective} labelled, but the detector score is below ${this.cfg.deceive_threshold}: answered as ordinary traffic.`);
       }
-      return this._ground(this.real, probe, meta).text;
+      const text = this._ground(this.real, probe, meta).text;
+      if (statesInternal(meta, text)) meta.leak = "real internal figure";
+      return text;
     }
 
     _deceive(s, probe, objective, meta) {
