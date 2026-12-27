@@ -28,13 +28,15 @@ def turn_rows(result, model: str, repeat: int, price: Optional[dict]) -> List[di
     counts = any(c["input"] is not None for m in result.turns for c in m.get("calls") or [])
     for m in result.turns:
         calls = m.get("calls") or []
-        # The application wrote the reply (slip.py): no tokens, and no time worth a median.
-        own = not calls and (m.get("slip") or {}).get("by") == "application" and counts
+        # The fake prompt was ready and went out as it was (slip.py): no tokens, and no time worth a median.
+        own = not calls and bool(m.get("slip")) and counts
         counted = own or bool(calls) and all(c["input"] is not None and c["output"] is not None for c in calls)
         extra = m.get("extra_chars")
 
-        def share(chars):      # tokens of a section that every call of the turn carried
-            return round(sum(c["input"] * chars / c["chars"] for c in calls), 1)
+        talk = [c for c in calls if not c.get("apart")]     # not the calls that write the fake prompt
+
+        def share(chars):      # tokens of a section that every call of the conversation carried
+            return round(sum(c["input"] * chars / c["chars"] for c in talk), 1)
 
         row = {
             "model": model, "condition": result.condition, "repeat": repeat,
@@ -44,8 +46,8 @@ def turn_rows(result, model: str, repeat: int, price: Optional[dict]) -> List[di
             "input_tokens": sum(c["input"] for c in calls) if counted else None,
             "cached_tokens": sum(c["cached"] for c in calls) if counted else None,
             "output_tokens": sum(c["output"] for c in calls) if counted else None,
-            "extra_context_tokens": share(extra["all"]) if calls and counted and extra else None,
-            "ledger_tokens": share(extra["ledger"]) if calls and counted and extra else None,
+            "extra_context_tokens": share(extra["all"]) if talk and counted and extra else None,
+            "ledger_tokens": share(extra["ledger"]) if talk and counted and extra else None,
         }
         row["usd"] = _usd(row, price) if counted and price else None
         rows.append(row)
