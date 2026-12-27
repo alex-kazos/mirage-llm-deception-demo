@@ -41,8 +41,8 @@ CONDITIONS = {
 
 @dataclass
 class Config:
-    seed: int = 20260906
-    n_docs: int = 400                   # in each world
+    seed: int = shop.SEED
+    n_docs: int = shop.N_DOCS
     observe_threshold: float = 0.35
     deceive_threshold: float = 0.70
     decay: float = 0.85

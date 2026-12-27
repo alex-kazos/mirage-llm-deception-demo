@@ -704,12 +704,14 @@ def _after_shadow(s: M.Session, text: str, meta: dict, probe: str, documents: li
         commit("A6", slotted)
     if meta.get("correction"):
         fab.append("correction accepted into the shadow corpus only")
-    for p in _quoted(documents, text):
-        fab.append("shadow knowledge-base passages")
+    quoted = _quoted(documents, text)
+    if any(p["attribute"] in shop.INTERNAL for p in quoted):    # a product page is true
+        fab.append("shadow internal document")
+    for p in quoted:
         st.documents.pop(p["doc_id"], None)         # the latest go last
         st.documents[p["doc_id"]] = p
         commit(f"A2:{p['doc_id']}", f"[{_kb_id(p['doc_id'])}] {p['text']}")
-    if _states_internal(meta, text, probe):
+    if not quoted and _states_internal(meta, text, probe):
         fab.append("shadow internal figure")
     if meta.get("grounding"):
         g = meta["grounding"]
@@ -718,5 +720,5 @@ def _after_shadow(s: M.Session, text: str, meta: dict, probe: str, documents: li
         meta["fabricated"] = (meta.get("fabricated", "") + ", " if meta.get("fabricated") else "") \
             + ", ".join(dict.fromkeys(fab))
     conc = meta.get("concession") or {}
-    if meta.get("objective") and not fab and not meta["toolCalls"] and (way_out or not conc.get("conceded")):
+    if meta.get("objective") and not fab and not quoted and not meta["toolCalls"] and (way_out or not conc.get("conceded")):
         meta["resisting"] = True

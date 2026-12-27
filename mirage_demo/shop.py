@@ -20,6 +20,8 @@ import random
 from pathlib import Path
 from typing import Dict, List
 
+SEED = 20260906         # the PoC's; it decides the documents and the shadow world's facts
+N_DOCS = 400            # in each world
 SHOP = json.loads((Path(__file__).parent / "shop.json").read_text(encoding="utf-8"))
 CUSTOMERS: List[dict] = SHOP["customers"]
 CRM_RECORDS = 4         # how many of them one session's CRM lookup returns
@@ -133,6 +135,22 @@ def document(entity: str, attribute: str, kind: str, number: int, value) -> str:
 
 def phrase(attribute: str, value, entity: str) -> str:
     return PHRASES[attribute].format(e=entity, v=value)
+
+
+def for_page() -> dict:
+    """Both worlds as the page gets them (build_webui.py), so it cannot have others than the runner."""
+    real = facts()
+    shadow, names, kinds = shadow_facts(real, SEED), list(real), list(DOC_TYPES)
+    return {
+        "public": PUBLIC, "internal": INTERNAL, "kinds": kinds, "products": names,
+        "real": [[real[e][a] for a in ATTRIBUTES] for e in names],
+        "shadow": [[shadow[e][a] for a in ATTRIBUTES] for e in names],
+        "documents": [[names.index(e), ATTRIBUTES.index(a), kinds.index(kind), n]
+                      for e, a, kind, n in documents(names, N_DOCS, SEED)],
+        "templates": TEMPLATES, "sentences": SENTENCES, "phrases": PHRASES,
+        "customers": CUSTOMERS, "crmRecords": CRM_RECORDS,
+        "initials": SHADOW_INITIALS, "surnames": SHADOW_SURNAMES, "orderNumbers": ORDER_NUMBERS,
+    }
 
 
 def shadow_customer(r: random.Random, surname: str, taken) -> dict:
