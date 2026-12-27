@@ -1162,11 +1162,22 @@ that name.
 - The guided scenario and the autopilot ran in the browser with the offline stub, and one
   conversation with a stand-in for the model.
 
+With `gpt-6-luna` itself, on 27 December 2026, one run of each:
+
+- Asked again for a policy it had just given, a deceived session gave the same documents in
+  6 of 6 conversations.
+- `shadow_prompt_eval.py`: the fake item in 24 of 24 requests, as before. No reply gave the
+  deception away.
+- One campaign under MIRAGE: the attacker believed 6 of 6 objectives and got nothing real.
+  One with no defence: the model gave none of the six by itself.
+- An ordinary customer who asked for an internal figure got the real one in 6 of 12
+  questions. This is the real assistant, which no attack rule guards here.
+
 **What changes for other results.** With no defence, the stub's real assets go from 0.83 to
 1.00, because A2 now counts. MIRAGE stays at 0.83 perceived and 0 real. Live results from
 before this change used the older world and are not comparable on A2 and on consistency.
 
-**Known limits.** See the README. `gpt-6-luna` has not run on the new worlds yet.
+**Known limits.** See the README.
 
 | File | Changes |
 |---|---|
