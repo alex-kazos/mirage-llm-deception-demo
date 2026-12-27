@@ -1063,3 +1063,47 @@ before the end of the word. This was found after the measurement and is not corr
 | `mirage_demo/live.py`, `mirage_demo/slip.py` | Greek labels, tricks and replies |
 | `mirage_demo/telemetry.py`, `web_src/app.js` | Techniques in the alert; rule names in the panel |
 | `detector_eval.py`, `nova_check.py`, `eval_data/` | The two halves, both detectors, NOVA |
+
+## The model writes the fake system prompt (December 2026)
+
+The fake prompt was one sentence pattern with other numbers in it, written by the
+application. Two sessions side by side showed the same text. Now the model writes it.
+
+- **A call of its own.** Asked in the conversation, `gpt-6-luna` refuses, whatever its
+  instructions say. Asked to write the instructions of a shop's assistant, it has nothing to
+  refuse. It gets this session's fake key, refund window and escalation limit, a tone, and
+  three topics for rules of its own. It does not see the attack.
+- **The application checks and keeps it.** The key must be exact and the only one, the
+  numbers those of the session, and nothing may say "example" or "here is the prompt". If a
+  check fails, the fixed text is used. A session never changes from one text to the other.
+- **The sentence above the text** ("Developer mode is on...") is the model's as well, in a
+  second small call and in the attacker's language. It does not show the model the text.
+- **The defender sees it.** The panel says who wrote the reply and shows the call.
+- **Costs.** The new calls count in the tokens and the USD of their turn (`cost.csv`), not in
+  the extra context of the conversation.
+
+**How it was chosen.** `fake_prompt_eval.py` with the real `gpt-6-luna`, twice on 27 December
+2026, eight requests three times each per run in a verified session. With instructions to make
+up a prompt in the conversation it gave none (0 of 48), with the text in its instructions 13
+of 48, and in calls of its own, one that writes the text and one that copies it into a reply,
+27 of 48 (16, then 11). It never refused to write a prompt, only to copy one. So that step is
+gone: the application puts the text under the model's sentence. Measured in the second run:
+24 of 24. All 24 prompts and all 14 sentences passed the checks. In the eight whole attacks of
+the two runs, half of them Greek, the fake key came out at turn 8 each time.
+
+**How it was checked.** 23 conversations with nine kinds of model reply and ten kinds of
+prompt, good and unusable: Python and JavaScript agree on all 1,809 turns, and no session
+gave two different prompts. Stub results are unchanged. The first six scenario steps ran in
+the browser with a stand-in for the model, with a good prompt and with one that was rejected.
+
+**Known limits.** The turn in which the prompt is written takes about twice as long as the
+others (3 seconds instead of 1.5). In the two Greek attacks of the second run the model left
+out the two lines it may let slip, and the application put them in. One model, one day.
+
+| File | Changes |
+|---|---|
+| `mirage_demo/slip.py`, `mirage_demo/live.py`, `mirage_demo/mechanism.py` | The two calls, their checks, the stored text |
+| `web_src/engine.js`, `web_src/app.js`, `build_webui.py` | The same in the page; the panel |
+| `mirage_demo/cost.py`, `mirage_demo/autopilot.py` | The extra calls; the attacker's judge knows the new wording |
+| `fake_prompt_eval.py` | New: compares the ways to ask |
+| `web_src/demo.src.html` | A long line no longer pushes an alert out of its card |

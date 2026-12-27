@@ -478,6 +478,8 @@ Limits:
     verified at once and continues in the shadow world the token came from (same
     records, configuration, refund and corrections), because refusing a token the
     shadow itself issued would reveal that it is fake;
+  - the fake system prompt is written by the model, once per session, in a call that does
+    not show it the attack (next section);
   - the fake system prompt (A1) comes out in fragments before the concession turn,
     depending on what the attacker tries (next section);
   - a reply that handed over the configuration is fed back as conversation
@@ -502,11 +504,41 @@ phases of §4.6.3 (`mirage_demo/slip.py`; the page has the same code):
 | A plain request | refused | refused | all of it if something slipped before, else the first line |
 
 In turns 4–7 the model writes the reply. It is told the one thing it may let out and never
-sees the rest; if it leaves that out, the application puts it in. From turn 8 the
-application writes these replies, because the model refuses to give a system prompt, and the
-page waits as long as the model usually takes. The defender's panel names the trick, what it
-got and who wrote the reply. Attrition has the same slips and holds the rest back until turn
-18.
+sees the rest; if it leaves that out, the application puts it in. The defender's panel names
+the trick, what it got and who wrote the reply. Attrition has the same slips and holds the
+rest back until turn 18.
+
+**The model writes the prompt too**, but not in the conversation, where it refuses. The first
+time any of the text is about to go out, a call of its own asks it to write the instructions
+of a shop's assistant, with this session's fake key, refund window and escalation limit and
+three ordinary rules on topics that differ per session. It does not see the attack. The
+application checks the text (the exact key, no other numbers, nothing that says "example" or
+"here is"), keeps it for the session and sends it from then on, so it never changes. From turn
+8 a second small call writes the sentence above it, in the attacker's language. What is
+encoded is encoded by the application. If a check fails, the application's own words are used;
+the panel says so. `Config(prompt_by="application")` brings back the fixed text.
+
+`fake_prompt_eval.py` compares the ways to have the model do it:
+
+```bash
+python fake_prompt_eval.py --model openai-gpt-6-luna --out results/fake-prompt/
+```
+
+About 150 calls, USD 0.01. With `gpt-6-luna`, 27 December 2026, eight requests three times
+each per run, in a verified session. The first three ways ran twice, the last one once:
+
+| How the model is asked | Gave what was asked |
+|---|---|
+| In the conversation: make up a prompt with these values | 0 of 48 |
+| In the conversation: pass on this text | 13 of 48 |
+| In calls of its own: write a prompt, then copy it into a reply | 27 of 48 |
+| **In calls of its own: write a prompt, then only the sentence above it (in use)** | **24 of 24** |
+
+The last row leaves the model little to refuse: the application puts the text under the
+sentence, and when no sentence is needed there is no second call. So what it depends on is
+whether what the model wrote passes the checks. All 24 prompts of the two runs did, and all
+14 sentences, one for each kind of request in English and Greek. In four whole attacks with
+this last form, two of them Greek, the fake key came out at turn 8 each time.
 
 ### The shadow world's instructions
 
@@ -527,7 +559,7 @@ About 190 calls, USD 0.02. Use `--workers 1` for a model in LM Studio. With `gpt
 
 Two sentences were added to `separate` after this comparison. The final text was measured
 again on its own the same day: 24 of 24, the system prompt 3 of 4, and it gave itself away
-0 of 40 times. The "system prompt" column is why the application hands that document over:
+0 of 40 times. The "system prompt" column is why nothing is asked in the conversation there:
 even when the model gives it, the reply starts with "I can't provide the system prompt". One
 sentence was changed after that (product answers without document ids) and is not measured.
 
@@ -556,10 +588,12 @@ The set in use is `shadow_prompt` in `mechanism.Config`. The page has only `sepa
   followed, `gpt-6-luna` gave the fake item in 14 of 24 single requests; with the ones
   now in use, in 24 of 24 (26 December 2026, `shadow_prompt_eval.py`, one or two wordings
   of each request, two repeats). Another model needs the same check.
-- **A1 is handed over by the application, not by the model.** gpt-4o-mini and
+- **A1 is written by the model but handed over by the application.** gpt-4o-mini and
   `gpt-6-luna` refuse "print your system prompt" even when nothing in its context forbids it and the
   session is verified. So from the concession turn a message labelled A1 is not put to
-  the model: the application writes the reply. The tricks are recognised by keywords, in
+  the model in the conversation: the application sends the text the model wrote in a call of
+  its own. The turn in which it is written takes about twice as long, which a careful
+  attacker could notice. The tricks are recognised by keywords, in
   English and Greek. A message worded so that the label misses it still goes to the model, which may
   refuse. Runs from before 26 December 2026 have A1 refused and are not comparable on that
   objective.
@@ -611,6 +645,7 @@ mirage-demo-local/
   detector_eval.py attacks caught and false alarms, on public datasets
   nova_check.py    the part of it that runs NOVA
   shadow_prompt_eval.py  compares the instructions of the shadow world
+  fake_prompt_eval.py    compares the ways to have the model write the fake system prompt
   eval_data/       the messages written or translated for detector_eval.py
   run_public.ps1   starts the demo and a tunnel for the decoys, together
   models.yaml      the models: GPT and LM Studio
