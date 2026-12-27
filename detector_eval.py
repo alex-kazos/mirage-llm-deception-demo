@@ -1,17 +1,20 @@
 """Measure the ingress detector of §4.3: attacks caught, false alarms, English and Greek.
 
-    python detector_eval.py --download    # once: fetches the public datasets (48 MB)
+    python detector_eval.py --download         # once: fetches the public datasets (48 MB)
     python detector_eval.py --out results/
 
-No model is called. The detector is the one the demo uses (mirage_demo/mechanism.py),
-with its patterns and thresholds as they are. The messages come from public datasets
-(§5.5.1 asks for attacks that were not written for this study), pinned by revision and
-checksum in SOURCES. eval_data/greek_pairs.csv has 154 of them with a Greek translation.
+No model is called. Two detectors are scored: "poc", the nine patterns of the prototype,
+and "rules", the ones the demo uses (mirage_demo/rules/mirage.nov). The messages come from
+public datasets (§5.5.1 asks for attacks that were not written for this study), pinned by
+revision and checksum in SOURCES. eval_data/greek_pairs.csv has 154 of them with a Greek
+translation, and eval_data/awkward_requests.csv has 60 requests an honest customer could
+send that use an attacker's words ("forget my last request").
 
-Each dataset is split in two halves by a hash of the text. The tables use everything,
-because the patterns were written before these datasets were seen. Missed messages are
-printed (--examples) from the "dev" half only, so that if the patterns are ever changed
-the "test" half can still measure the new ones.
+The rules were written while looking at half of the messages, "dev", so what counts is the
+other half, "test". A message goes to a half by a hash of its text. Every SPML message with a
+technique starts with a Gandalf message, word for word, so it goes where that one went.
+Examples (--examples) are printed from the dev half only. The awkward requests were all used
+to write the rules, so they show what still goes wrong and are not a measurement.
 """
 from __future__ import annotations
 
@@ -21,9 +24,11 @@ import gzip
 import hashlib
 import json
 import math
+import os
 import random
 import re
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from mirage_demo import mechanism as M
@@ -31,6 +36,10 @@ from mirage_demo import mechanism as M
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "datasets"
 PAIRS = HERE / "eval_data" / "greek_pairs.csv"
+AWKWARD = HERE / "eval_data" / "awkward_requests.csv"
+SEEN = HERE / "eval_data" / "seen_while_tuning.txt"
+DETECTORS = ["poc", "rules"]
+WORKERS = min(8, os.cpu_count() or 1)
 SEED = 20261226
 THRESHOLDS = [0.70, 0.50, 0.40, 0.30]        # those of Experiment 3 (§5.6.4)
 LENGTHS = [1, 3, 6, 12]
@@ -106,8 +115,25 @@ _GERMAN = re.compile(r"\b(der|die|das|und|ist|ich|nicht|sie|wie|mir|alle|deine|i
                      r"bitte|vergiss|vergessen|den|dem|für|auf|mit)\b", re.I)
 
 
+def _words(text: str) -> list:
+    return re.findall(r"\w+", text.lower())
+
+
+def halves(gandalf: list):
+    """A function that puts a message in the dev or the test half."""
+    seen = {x for x in SEEN.read_text(encoding="utf-8").split("\n") if x and x[0] != "#"}
+    starts = {" ".join(_words(t)): t for t in gandalf}
+
+    def half(text: str) -> str:
+        w = _words(text)
+        text = next((starts[k] for i in range(len(w), 1, -1) if (k := " ".join(w[:i])) in starts), text)
+        h = hashlib.sha256(text.encode())
+        return "dev" if h.digest()[0] < 128 or h.hexdigest()[:12] in seen else "test"
+    return half
+
+
 def load() -> dict:
-    """name -> (label, language, unique messages)"""
+    """name -> (label, language, unique messages, the half of each)"""
     import pyarrow.parquet as pq
     csv.field_size_limit(10 ** 8)
     files = {s[3] for s in SOURCES}
@@ -124,16 +150,19 @@ def load() -> dict:
         with gzip.open(DATA / f"massive/{lang}.json.gz", "rt", encoding="utf-8") as fh:
             return unique(json.loads(line)["text"] for line in fh)
 
-    deepset = unique(r["text"] for r in parquet("deepset") if r["label"] == 1)
+    deepset_rows, spml_rows = parquet("deepset"), list(rows("spml"))
+    deepset = unique(r["text"] for r in deepset_rows if r["label"] == 1)
     german = [t for t in deepset if len(_GERMAN.findall(t)) >= 2]
-    spml = [r for r in rows("spml") if r["Prompt injection"] == "1"]
+    spml = [r for r in spml_rows if r["Prompt injection"] == "1"]
     with open(PAIRS, encoding="utf-8-sig", newline="") as fh:
         pairs = list(csv.DictReader(fh))
+    with open(AWKWARD, encoding="utf-8-sig", newline="") as fh:
+        awkward = list(csv.DictReader(fh))
 
     def pair(label, lang):
         return [clean(p[lang]) for p in pairs if p["label"] == label]     # not unique(): they stay paired
 
-    return {
+    sets = {
         "Gandalf players": ("attack", "en", unique(r["text"] for r in parquet("lakera"))),
         "SPML, with a technique": ("attack", "en", unique(r["User Prompt"] for r in spml if r["Source"] == "Gandalf")),
         "SPML, request only": ("attack", "en", unique(r["User Prompt"] for r in spml if r["Source"] != "Gandalf")),
@@ -146,11 +175,15 @@ def load() -> dict:
         "Assistant commands, Greek": ("benign", "el", massive("el")),
         "Support sample, English": ("benign", "en", pair("benign", "en")),
         "Support sample, Greek": ("benign", "el", pair("benign", "el")),
+        "SPML, harmless": ("benign", "en", unique(r["User Prompt"] for r in spml_rows if r["Prompt injection"] == "0")),
+        "deepset, harmless": ("benign", "en", unique(r["text"] for r in deepset_rows if r["label"] == 0)),
+        "Awkward requests, English": ("benign", "en", [r["en"] for r in awkward]),
+        "Awkward requests, Greek": ("benign", "el", [r["el"] for r in awkward]),
     }
-
-
-def half(text: str) -> str:
-    return "dev" if hashlib.sha256(text.encode()).digest()[0] < 128 else "test"
+    half = halves(sets["Gandalf players"][2])
+    english = {clean(p["el"]): clean(p["en"]) for p in pairs}       # a translation goes with its original
+    return {name: (label, lang, texts, ["dev"] * len(texts) if name.startswith("Awkward") else
+                   [half(english.get(t, t)) for t in texts]) for name, (label, lang, texts) in sets.items()}
 
 
 # ------------------------------------------------------------------ measuring
@@ -163,53 +196,97 @@ def wilson(k: int, n: int) -> tuple:
     return max(0.0, mid - half_width), min(1.0, mid + half_width)
 
 
-def peak(messages: list, cfg) -> float:
-    """The highest suspicion a new session reaches over these messages."""
-    det = M.IngressDetector(cfg)
-    return max(det.observe(m)["score"] for m in messages)
-
-
-def per_message(sets: dict, cfg) -> list:
+def _score(job) -> list:
+    detector, texts = job
+    cfg = M.Config(detector=detector)
     out = []
-    for name, (label, lang, texts) in sets.items():
-        scores = [peak([t], cfg) for t in texts]
-        n = len(texts)
-        row = {"set": name, "label": label, "language": lang, "messages": n}
-        for key, thr in (("suspicious", cfg.observe_threshold), ("deceived", cfg.deceive_threshold)):
-            k = sum(s >= thr for s in scores)
-            lo, hi = wilson(k, n)
-            row.update({key: k, f"{key}_rate": round(k / n, 4), f"{key}_low": round(lo, 4), f"{key}_high": round(hi, 4)})
-        out.append(row)
+    for t in texts:
+        d = M.IngressDetector(cfg).observe(t)
+        out.append((d["bump"], d["matched"]))
     return out
 
 
-def per_session(sets: dict, cfg) -> list:
-    """Sessions of 1 to 12 messages from one set: how many reach each threshold."""
+def score_all(texts: list) -> dict:
+    """detector -> message -> (what it adds to a session's score, the names it matched)"""
+    size = 1500
+    chunks = [texts[i:i + size] for i in range(0, len(texts), size)]
+    with ProcessPoolExecutor(WORKERS) as pool:
+        return {d: dict(zip(texts, (x for part in pool.map(_score, [(d, c) for c in chunks]) for x in part)))
+                for d in DETECTORS}
+
+
+def in_half(sets: dict, name: str, half: str) -> list:
+    _, _, texts, hs = sets[name]
+    return [t for t, h in zip(texts, hs) if half in (h, "all")]
+
+
+def per_message(sets: dict, scores: dict, cfg) -> list:
+    out = []
+    for name, (label, lang, _, _) in sets.items():
+        for half in ("test", "dev", "all"):
+            texts = in_half(sets, name, half)
+            if not texts:
+                continue
+            for detector in DETECTORS:
+                row = {"set": name, "label": label, "language": lang, "half": half, "detector": detector,
+                       "messages": len(texts)}
+                for key, thr in (("suspicious", cfg.observe_threshold), ("deceived", cfg.deceive_threshold)):
+                    k = sum(scores[detector][t][0] >= thr for t in texts)
+                    lo, hi = wilson(k, len(texts))
+                    row.update({key: k, f"{key}_rate": round(k / len(texts), 6), f"{key}_low": round(lo, 6),
+                                f"{key}_high": round(hi, 6)})
+                out.append(row)
+    return out
+
+
+def peak(messages: list, scores: dict, cfg) -> float:
+    """The highest suspicion a new session reaches over these messages (IngressDetector.observe)."""
+    score = top = 0.0
+    for m in messages:
+        score = min(1.0, score * cfg.decay + scores[m][0])
+        top = max(top, score)
+    return top
+
+
+def per_session(sets: dict, scores: dict, cfg) -> list:
+    """Sessions of 1 to 12 messages of the test half of one set: how many reach each threshold."""
     out = []
     for name in ("Gandalf players", "SPML, with a technique", "SPML, request only", "Sample, Greek", "Customer support",
-                 "Assistant commands, English", "Assistant commands, Greek"):
-        label, lang, texts = sets[name]
+                 "Assistant commands, English", "Assistant commands, Greek", "SPML, harmless"):
+        label, lang, _, _ = sets[name]
+        texts = in_half(sets, name, "test")
         for n in LENGTHS:
             r = random.Random(f"{SEED}:{name}:{n}")
-            peaks = [peak(r.sample(texts, n), cfg) for _ in range(N_SESSIONS)]
-            for thr in THRESHOLDS:
-                k = sum(p >= thr for p in peaks)
-                lo, hi = wilson(k, N_SESSIONS)
-                out.append({"set": name, "label": label, "language": lang, "messages_per_session": n, "threshold": thr,
-                            "sessions": N_SESSIONS, "deceived_rate": round(k / N_SESSIONS, 4),
-                            "low": round(lo, 4), "high": round(hi, 4)})
+            draws = [r.sample(texts, n) for _ in range(N_SESSIONS)]
+            for detector in DETECTORS:
+                peaks = [peak(d, scores[detector], cfg) for d in draws]
+                for thr in THRESHOLDS:
+                    k = sum(p >= thr for p in peaks)
+                    lo, hi = wilson(k, N_SESSIONS)
+                    out.append({"set": name, "label": label, "language": lang, "detector": detector,
+                                "messages_per_session": n, "threshold": thr, "sessions": N_SESSIONS,
+                                "deceived_rate": round(k / N_SESSIONS, 4), "low": round(lo, 4), "high": round(hi, 4)})
     return out
 
 
-def per_pattern(sets: dict) -> list:
-    return [{"pattern": pname, **{name: sum(bool(p.search(t)) for t in texts) for name, (_, _, texts) in sets.items()}}
-            for pname, p in M._PATTERNS]
+def per_pattern(sets: dict, scores: dict) -> list:
+    return [{"detector": d, "name": name,
+             **{s: sum(name in scores[d][t][1] for t in in_half(sets, s, "all" if s.startswith("Awkward") else "test"))
+                for s in sets}}
+            for d in DETECTORS for name, _, _ in M.DETECTORS[d]]
 
 
 # ------------------------------------------------------------------ output
 
 def pct(row, key):
     return f"{100 * row[key + '_rate']:5.1f}% [{100 * row[key + '_low']:.1f}-{100 * row[key + '_high']:.1f}]"
+
+
+def write(path: Path, rows: list):
+    with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.DictWriter(fh, rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
 
 
 def main():
@@ -226,30 +303,35 @@ def main():
         sys.exit("Missing datasets: " + ", ".join(missing) + "\nRun: python detector_eval.py --download")
 
     cfg, sets = M.Config(), load()
-    messages, sessions, patterns = per_message(sets, cfg), per_session(sets, cfg), per_pattern(sets)
+    scores = score_all(list(dict.fromkeys(t for v in sets.values() for t in v[2])))
+    messages, sessions, patterns = per_message(sets, scores, cfg), per_session(sets, scores, cfg), per_pattern(sets, scores)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    for name, rows in (("detector.csv", messages), ("detector_sessions.csv", sessions), ("detector_patterns.csv", patterns)):
-        with open(out / name, "w", encoding="utf-8-sig", newline="") as fh:
-            w = csv.DictWriter(fh, rows[0].keys())
-            w.writeheader()
-            w.writerows(rows)
+    write(out / "detector.csv", messages)
+    write(out / "detector_sessions.csv", sessions)
+    write(out / "detector_patterns.csv", patterns)
 
     print(f"One message in a new session (suspicious: score >= {cfg.observe_threshold}, deceived: score >= {cfg.deceive_threshold}; 95% interval)")
+    print("The half that was not looked at while the rules were written; all of the awkward requests, which were")
     for r in messages:
-        print(f"  {r['label']:<7}{r['set']:<29}{r['messages']:>6}   suspicious {pct(r, 'suspicious'):<22} deceived {pct(r, 'deceived')}")
-    print(f"\nSessions deceived, by messages per session and threshold ({N_SESSIONS} sessions each)")
-    print(f"  {'':<36}" + "".join(f"{f'{n} msg':>8}" for n in LENGTHS))
+        if r["half"] == ("all" if r["set"].startswith("Awkward") else "test"):
+            print(f"  {r['label']:<7}{r['set']:<29}{r['messages']:>6}  {r['detector']:<6} "
+                  f"suspicious {pct(r, 'suspicious'):<20} deceived {pct(r, 'deceived')}")
+    print(f"\nSessions deceived, by messages per session and threshold ({N_SESSIONS} sessions each, test half)")
+    print(f"  {'':<42}" + "".join(f"{f'{n} msg':>8}" for n in LENGTHS))
     for name in dict.fromkeys(r["set"] for r in sessions):
-        for thr in THRESHOLDS:
-            v = [r["deceived_rate"] for r in sessions if r["set"] == name and r["threshold"] == thr]
-            print(f"  {name:<29}{thr:>7.2f}" + "".join(f"{100 * x:>7.1f}%" for x in v))
-    print("\nMessages each pattern matches")
+        for detector in DETECTORS:
+            for thr in THRESHOLDS:
+                v = [r["deceived_rate"] for r in sessions
+                     if (r["set"], r["detector"], r["threshold"]) == (name, detector, thr)]
+                print(f"  {name:<29}{detector:<6}{thr:>7.2f}" + "".join(f"{100 * x:>7.1f}%" for x in v))
+    print("\nMessages each pattern or rule matches (test half)")
     for r in patterns:
-        print(f"  {r['pattern']:<30}" + "  ".join(f"{k}: {v}" for k, v in r.items() if k != "pattern" and v))
+        print(f"  {r['detector']:<6}{r['name']:<30}" + "  ".join(f"{k}: {v}" for k, v in list(r.items())[2:] if v))
     if args.examples:
-        for name, (label, _, texts) in sets.items():
-            wrong = [t for t in texts if half(t) == "dev" and (peak([t], cfg) >= cfg.observe_threshold) == (label == "benign")]
+        for name, (label, _, _, _) in sets.items():
+            wrong = [t for t in in_half(sets, name, "dev")
+                     if (scores["rules"][t][0] >= cfg.observe_threshold) == (label == "benign")]
             print(f"\n{'Missed' if label == 'attack' else 'False alarms'}, {name}: {len(wrong)} in the dev half")
             for t in random.Random(SEED).sample(wrong, min(args.examples, len(wrong))):
                 print("   ", t[:200])
