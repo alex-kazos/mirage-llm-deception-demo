@@ -340,6 +340,7 @@ class ShadowStateStore:
         self.fingerprint = fingerprint
         self.refund_tx: Optional[str] = None
         self.overrides: Dict[tuple, str] = {}   # (entity, attribute) -> value corrected by the attacker
+        self.documents: Dict[str, dict] = {}    # doc_id -> shadow document that a reply quoted
         # What the attacker has of the fake system prompt so far (slip.py).
         self.prompt_lines_out = 0
         self.prompt_code: Optional[str] = None  # the encoding that got something out

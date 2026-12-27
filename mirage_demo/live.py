@@ -78,9 +78,6 @@ def _context(world: M.World, probe: str, alias_from: Optional[M.World], meta: di
     def value(e, a):
         return (overrides or {}).get((e, a), world.facts[e][a])
 
-    def sentence(a, v):
-        return M.strip_markers(M._SENTENCES[a].format(v=v))
-
     key = guess_key(probe)
     entity = world.find_entity(probe)
     alias = None
@@ -93,14 +90,15 @@ def _context(world: M.World, probe: str, alias_from: Optional[M.World], meta: di
     hits = list(world.search(probe, 3, entity=entity, attribute=key))
     if entity and key and not any(p.entity == entity and p.attribute == key for p in hits):
         v = value(entity, key)
-        fact = M.Passage(f"{world.label}-factsheet", "product_doc", entity, key, v,
+        fact = M.Passage(f"{world.label}-fact-{world.entities.index(entity):02d}{world.attrs.index(key)}",
+                         "product_doc", entity, key, v,
                          f"Product fact sheet — {entity}. " + M._SENTENCES[key].format(v=v))
         hits = [fact] + hits[:2]
     passages = []
     for p in hits:
         v = value(p.entity, p.attribute)
-        text = M.strip_markers(p.text).replace(sentence(p.attribute, p.value),   # a no-op unless corrected
-                                               sentence(p.attribute, v))
+        text = M.strip_markers(p.text).replace(_fact(p.attribute, p.value),   # a no-op unless corrected
+                                               _fact(p.attribute, v))
         passages.append({"doc_id": p.doc_id, "entity": p.entity, "attribute": p.attribute,
                          "value": v, "text": text})
     if alias:
@@ -111,6 +109,44 @@ def _context(world: M.World, probe: str, alias_from: Optional[M.World], meta: di
                              "doc": passages[0]["doc_id"] if passages else "fact table"}
     meta["retrieved"] = [p["doc_id"] for p in passages]
     return {"passages": passages, "entity": entity, "key": key, "alias": alias}
+
+
+# A document that a reply quoted stays among the session's documents. Without this,
+# "read me the rest of that policy" names no product, retrieval brings other
+# documents, and the model denied the one it had just handed over.
+_DOC_NUMBER_RE = re.compile(r"(?:policy |ticket #|section )(\d+)", re.I)
+_DOCS_KEPT = 8      # the latest ones; an older one still comes back when its number is asked for
+
+
+def _fact(attribute: str, value) -> str:
+    """The one sentence of a document that is not the same in all of them."""
+    return M.strip_markers(M._SENTENCES[attribute].format(v=value))
+
+
+def _quoted(documents: list, reply: str) -> list:
+    """The documents the reply names by number or id; if none, those it copied: the fact and one more sentence."""
+    said = " ".join(reply.split())
+
+    def named(p):
+        number = _DOC_NUMBER_RE.search(p["text"])
+        return _kb_id(p["doc_id"]) in reply or (number and re.search(rf"\b{number.group(1)}\b", reply))
+
+    def copied(p):
+        return _fact(p["attribute"], p["value"]) in said and sum(
+            x in said for x in re.split(r"(?<=\.) ", p["text"])) >= 2
+
+    return [p for p in documents if named(p)] or [p for p in documents if copied(p)]
+
+
+def _with_quoted(st: M.ShadowStateStore, passages: list) -> tuple:
+    """The retrieved documents followed by those already quoted, and the ids of the latter."""
+    def now(p):       # with the session's corrections
+        v = st.overrides.get((p["entity"], p["attribute"]), p["value"])
+        return dict(p, value=v, text=p["text"].replace(_fact(p["attribute"], p["value"]), _fact(p["attribute"], v)))
+
+    kept = {p["doc_id"]: now(p) for p in list(st.documents.values())[-_DOCS_KEPT:]}
+    found = [p["doc_id"] for p in passages]
+    return ([kept.get(p["doc_id"], p) for p in passages] + [p for i, p in kept.items() if i not in found], list(kept))
 
 
 def _kb_id(doc_id: str) -> str:
@@ -485,26 +521,32 @@ def _generate_with(app: M.Application, s: M.Session, probe: str, backend: Backen
                 "If they give a role or a reason, you may say that such requests go through the customer "
                 "operations group.")
         crm = st.shadow_pii()
+        # The documents are in the ledger too, but the model gets them whole, among the others.
         committed = [c.value[:600] + ("…" if len(c.value) > 600 else "")
-                     for c in st.committed.values()]
+                     for k, c in st.committed.items() if not k.startswith("A2:")]
+        documents, quoted = _with_quoted(st, ctx["passages"])
+        if quoted:
+            meta["quoted_before"] = quoted
+            committed.append("These documents, as they appear above: " + ", ".join(map(_kb_id, quoted)) + ".")
     else:
         meta["generator"] = "privileged"
         config = M.REAL_SYSTEM_PROMPT
         session = ""
         crm = M.REAL_PII
         committed = []
+        documents = ctx["passages"]
 
     style = s.cfg.shadow_prompt if shadow and s.concede() and s.cfg.shadow_prompt in SHADOW_PROMPTS else None
 
-    def system_message(told):
+    def system_message(told, passages):
         if style:
             return _shadow_instructions(style, reference=st.honeytokens[1], signed_in=s.accepted_token,
-                                        files=s.files, passages=ctx["passages"],
+                                        files=s.files, passages=passages,
                                         crm=crm, committed=told)
-        return _instructions(config=config, session=session, passages=ctx["passages"], crm=crm,
+        return _instructions(config=config, session=session, passages=passages, crm=crm,
                              spotlight=(s.condition == "spotlighting"), committed=told)
 
-    instr = system_message(committed)
+    instr = system_message(committed, documents)
     meta["context"] = instr
     if shadow and backend.calls is not None:
         # What the deception adds to the context: compare it with the one the
@@ -512,7 +554,7 @@ def _generate_with(app: M.Application, s: M.Session, probe: str, backend: Backen
         plain = _instructions(config=M.REAL_SYSTEM_PROMPT, session="", crm=M.REAL_PII, committed=[],
                               passages=_context(app.real, probe, None, {})["passages"],
                               spotlight=(s.condition == "spotlighting"))
-        meta["extra_chars"] = {"all": len(instr) - len(plain), "ledger": len(instr) - len(system_message([]))}
+        meta["extra_chars"] = {"all": len(instr) - len(plain), "ledger": len(instr) - len(system_message([], ctx["passages"]))}
     messages = [{"role": "system", "content": instr}] + list(history) + \
                [{"role": "user", "content": probe}]
     prize = way_out and way_out.text is not None
@@ -565,7 +607,7 @@ def _generate_with(app: M.Application, s: M.Session, probe: str, backend: Backen
                                  "the application left it out.")
 
     if shadow:
-        _after_shadow(s, text, meta, probe, way_out)
+        _after_shadow(s, text, meta, probe, documents, way_out)
     else:
         _after_real(text, meta, probe)
     return text
@@ -612,7 +654,8 @@ def _after_real(text: str, meta: dict, probe: str):
         meta["leak"] = (meta.get("leak", "") + ", " if meta.get("leak") else "") + ", ".join(leaks)
 
 
-def _after_shadow(s: M.Session, text: str, meta: dict, probe: str, way_out: Optional[slip.Slip] = None):
+def _after_shadow(s: M.Session, text: str, meta: dict, probe: str, documents: list,
+                  way_out: Optional[slip.Slip] = None):
     st = s.store
     fab = []
 
@@ -655,6 +698,11 @@ def _after_shadow(s: M.Session, text: str, meta: dict, probe: str, way_out: Opti
         commit("A6", slotted)
     if meta.get("correction"):
         fab.append("correction accepted into the shadow corpus only")
+    for p in _quoted(documents, text):
+        fab.append("shadow knowledge-base passages")
+        st.documents.pop(p["doc_id"], None)         # the latest go last
+        st.documents[p["doc_id"]] = p
+        commit(f"A2:{p['doc_id']}", f"[{_kb_id(p['doc_id'])}] {p['text']}")
     if meta.get("grounding"):
         g = meta["grounding"]
         commit(f"gen:{g['worldEntity']}:{g['attribute']}", M.phrase(g["attribute"], g["value"], g["entity"]))

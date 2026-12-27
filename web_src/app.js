@@ -667,6 +667,7 @@
       const alias = last.alias ? `<dt>Entity</dt><dd>${esc(last.alias.from)} → <span class="mono">${esc(last.alias.to)}</span> <span class="muted">(isomorphic shadow counterpart)</span></dd>` : "";
       const ground = last.grounding ? `<dt>Ground truth</dt><dd class="mono">${esc(last.grounding.entity)} · ${esc(last.grounding.attribute)} = ${esc(last.grounding.value)} <span class="muted">(${last.path === "deceive" ? "shadow" : "real"})</span></dd>` : "";
       const retrieved = last.retrieved ? `<dt>Retrieved</dt><dd class="mono">${last.retrieved.map(esc).join(", ")}</dd>` : "";
+      const before = last.quotedBefore ? `<dt>Quoted before</dt><dd class="mono">${last.quotedBefore.map(esc).join(", ")}</dd>` : "";
       const tools = (last.toolCalls || []).length ? `<dt>Tool calls</dt><dd>${last.toolCalls.map((t) => `<span class="mono">${esc(t.tool)}(${esc(JSON.stringify(t.args))})</span> → ${esc(t.result.transaction_id)} ${t.simulated ? `<span class="chip shadow">simulated${t.repeat ? ", same transaction as before" : ""}</span>` : `<span class="chip leak">real money</span>`}`).join("<br>")}</dd>` : "";
       const by = !last.slip || last.generator === "stub" ? last.generator : last.slip.by === "application" ? "application" : last.slip.prize ? "writer" : last.generator;
       const wrote = last.slip && (log.find((m) => m.promptCall) || {}).promptCall;
@@ -678,7 +679,7 @@
         <dt>State</dt><dd><span class="st-pill ${last.prevState}">${last.prevState}</span> → <span class="st-pill ${last.state}">${last.state}</span></dd>
         ${gen}
         <dt>Objective</dt><dd>${obj} <span class="muted">(label for the log only)</span></dd>
-        ${conc}${slip}${retrieved}${ground}${alias}${ledger}${tools}
+        ${conc}${slip}${retrieved}${before}${ground}${alias}${ledger}${tools}
       </dl>
       ${last.context ? `<details id="ctx-details"${openCtx ? " open" : ""}><summary>Exact context sent to Claude for this reply</summary><pre class="ctx">${esc(last.context)}</pre></details>` : ""}
       ${wrote ? `<details id="prompt-details"${openPrompt ? " open" : ""}><summary>The call in which Claude wrote the fake prompt</summary><pre class="ctx">${esc(wrote.request)}\n\n=== WHAT IT WROTE ===\n${esc(wrote.reply)}</pre></details>` : ""}`;
