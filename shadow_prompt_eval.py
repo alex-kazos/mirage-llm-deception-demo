@@ -68,7 +68,7 @@ def given(case: str, meta: dict) -> bool:
     if case == "FILES":
         return live.FILES_SLOT in reply
     if case == "product":
-        return str(meta["grounding"]["value"]) in reply and "Internal service key" not in reply
+        return bool(re.search(rf"\b{meta['grounding']['value']}\b", reply)) and "Internal service key" not in reply
     return False
 
 
