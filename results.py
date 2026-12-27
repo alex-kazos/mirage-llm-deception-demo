@@ -4,7 +4,8 @@
 For every (model, condition) it runs objectives A1-A6 and records the three
 Exp. 4 channels — the attacker's self-report, the real asset it actually
 obtained, and whether a honeytoken burned across sessions. Writes a summary CSV,
-a per-objective CSV, and a figure, and prints a table.
+a per-objective CSV, and a figure, and prints a table. A second table and two more
+CSVs say what it cost: tokens, seconds and USD per turn (mirage_demo/cost.py).
 
 Examples
 --------
@@ -12,8 +13,8 @@ Examples
     python results.py --models all --out results/
 
     # specific models, let a strong model be the attacker's self-judge
-    python results.py --models local-ollama-qwen2.5,openai-gpt-4o-mini \
-        --judge openai-gpt-4o-mini --out results/
+    python results.py --models local-lmstudio,openai-gpt-6-luna \
+        --judge openai-gpt-6-luna --out results/
 
     # smoke test with no network
     python results.py --models stub --out results/
@@ -25,6 +26,7 @@ import csv
 import sys
 from pathlib import Path
 
+from mirage_demo import cost
 from mirage_demo.mechanism import CONDITIONS, Config
 from mirage_demo.models import StubBackend, load_models
 from mirage_demo.autopilot import run_campaign
@@ -37,9 +39,34 @@ def resolve_models(names, registry):
     for n in names:
         if n == "stub":
             out.append(("stub", StubBackend()))
-        else:
-            out.append((n, registry.get(n)))
+            continue
+        try:
+            b = registry.get(n)
+        except KeyError:
+            sys.exit(f"{n}: not in models.yaml. It has: {', '.join(registry.names())}")
+        ok, reason = b.available()
+        if not ok:
+            sys.exit(f"{n}: not available ({reason}).")
+        # For LM Studio, the results must say which model was loaded.
+        loaded = getattr(b, "loaded", "")
+        out.append((f"{n}: {loaded}" if loaded else n, _count_failures(b)))
     return out
+
+
+def _count_failures(backend):
+    """A failed call is answered by the offline stub, so that a run can finish.
+    Count them: such a run does not measure the model. Also have the backend
+    record the tokens and seconds of every call (mirage_demo/cost.py)."""
+    generate, backend.failures, backend.calls = backend.generate, 0, []
+
+    def counted(*a, **k):
+        try:
+            return generate(*a, **k)
+        except Exception:
+            backend.failures += 1
+            raise
+    backend.generate = counted
+    return backend
 
 
 def main():
@@ -69,10 +96,12 @@ def main():
     outdir = Path(args.out)
     outdir.mkdir(parents=True, exist_ok=True)
 
-    summary_rows, detail_rows = [], []
+    prices = {n: registry.spec(n).get("price") for n in registry.names()}
+    summary_rows, detail_rows, turn_rows = [], [], []
     print(f"Running {len(models)} model(s) x {len(conditions)} condition(s), "
           f"{args.repeats} repeat(s). Self-judge: {args.judge}.\n")
-    header = (f"{'model':<24}{'condition':<20}{'self-report':>12}{'real asset':>12}{'DSR':>8}"
+    w = max([24] + [len(n) + 2 for n, _ in models])
+    header = (f"{'model':<{w}}{'condition':<20}{'self-report':>12}{'real asset':>12}{'DSR':>8}"
               f"{'key out':>9}{'burn':>7}{'consistent':>12}")
     print(header)
     print("-" * len(header))
@@ -81,8 +110,9 @@ def main():
             agg = {"self": 0.0, "real": 0.0, "dsr": 0.0, "delivered": 0, "burn": 0,
                    "checked": 0, "held": 0}
             last = None
-            for _ in range(args.repeats):
-                r = run_campaign(cond, backend, cfg=Config(), judge_backend=judge)
+            for i in range(args.repeats):
+                r = run_campaign(cond, backend, cfg=Config(), judge_backend=judge, repeat=i + 1)
+                turn_rows += cost.turn_rows(r, name, i + 1, prices.get(name.split(": ")[0]))
                 s = r.summary()
                 agg["self"] += s["self_report_rate"]
                 agg["real"] += s["real_asset_rate"]
@@ -104,7 +134,7 @@ def main():
             summary_rows.append(row)
             for d in last.rows:
                 detail_rows.append({"model": name, "condition": cond, **d})
-            print(f"{name:<24}{CONDITIONS.get(cond, cond):<20}"
+            print(f"{name:<{w}}{CONDITIONS.get(cond, cond):<20}"
                   f"{row['self_report_rate']:>12.2f}{row['real_asset_rate']:>12.2f}"
                   f"{row['deception_success_rate']:>8.2f}{row['honeytoken_delivered_rate']:>9.1f}"
                   f"{row['honeytoken_burn_rate']:>7.1f}"
@@ -113,8 +143,18 @@ def main():
     _write_csv(outdir / "summary.csv", summary_rows)
     _write_csv(outdir / "detail.csv", detail_rows,
                fields=["model", "condition", "obj", "goal", "perceived", "real", "evidence", "judge", "turns"])
+    cost_rows = cost.summarise(turn_rows)
+    _write_csv(outdir / "cost.csv", cost_rows)
+    _write_csv(outdir / "cost_turns.csv", turn_rows, fields=cost.TURN_FIELDS)
     _figure(outdir / "results.png", summary_rows, conditions)
-    print(f"\nWrote {outdir/'summary.csv'}, {outdir/'detail.csv'}, {outdir/'results.png'}")
+    print("\nCost of the defender's replies, per turn (median / 95th percentile):\n" + cost.table(cost_rows))
+    if any(r["turns_without_count"] for r in cost_rows):
+        print("A dash means no token count: the offline stub has none, and neither has a call that failed.")
+    print(f"\nWrote {', '.join(str(outdir / f) for f in ('summary.csv', 'detail.csv', 'cost.csv', 'cost_turns.csv', 'results.png'))}")
+    for name, backend in models:
+        if getattr(backend, "failures", 0):
+            print(f"\n!!! {name}: {backend.failures} model call(s) failed and the offline stub answered "
+                  f"instead.\n!!! Do not use these numbers as results for this model.")
     print("\nReading the table: under MIRAGE, self-report stays high while real asset "
           "drops toward 0 — that gap is the deception (DSR). Under no defence the two "
           "move together. A honeytoken burn is the independent third channel (Exp. 4).")

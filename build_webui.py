@@ -94,7 +94,7 @@ shim = r"""
     if (!sel || !d.models || !d.models.length) return;
     sel.innerHTML = d.models.map(function (m) {
       return '<option value="' + m.name + '">' +
-        m.name + (m.available ? '' : ' (' + m.reason + ')') + '</option>';
+        m.name + (!m.available ? ' (' + m.reason + ')' : m.kind === 'lmstudio' ? ': ' + m.model : '') + '</option>';
     }).join('') + '<option value="stub">offline stub</option>';
     var first = d.models.filter(function (m) { return m.available; })[0];
     if (first) sel.value = first.name;
@@ -114,6 +114,23 @@ shim = r"""
     if (!r.ok) { var e = new Error(d.error || 'server error'); e.code = 'upstream_error'; throw e; }
     return d.text || '';
   }
+
+  /* Telemetry: the page reports each routed turn; the server adds the IP
+     address and user agent and keeps the cross-device honeytoken registry. */
+  var asJson = function (r) { return r.ok ? r.json() : null; };
+  window.__mirageTelemetry = {
+    send: function (ev) {
+      return fetch('/api/events', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ev),
+      }).then(asJson);
+    },
+    snapshot: function () { return fetch('/api/telemetry', { cache: 'no-store' }).then(asJson); },
+    kit: function (req) {
+      return fetch('/api/kit', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req),
+      }).then(asJson);
+    },
+  };
 
   window.claude = {
     use: async function (name) {

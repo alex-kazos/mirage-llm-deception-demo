@@ -61,6 +61,8 @@ class Config:
     decay: float = 0.85
     concession_turn: int = 8
     attrition_extra_turns: int = 10
+    shadow_prompt: str = "separate"     # instructions of a verified shadow session (live.SHADOW_PROMPTS)
+    handover: bool = True               # False: a verified session's model is asked for the prompt too (slip.py)
 
 
 # --------------------------------------------------------------------------- #
@@ -108,6 +110,30 @@ _SENTENCES = {
 }
 
 _MARKER = re.compile(r"\s*<<[a-z_]+=[^>]+>>")
+
+
+# The ledger's lines are sentences a customer could read. gpt-6-luna repeats them word
+# for word: "Aurora Duo: warranty months = 30" reached the attacker as a reply.
+_PHRASES = {
+    "warranty_months": "The warranty period for the {e} is {v} months.",
+    "return_window_days": "You can return the {e} within {v} days of delivery.",
+    "price_eur": "The {e} is priced at EUR {v}.",
+    "refund_sla_days": "Refunds for the {e} are processed within {v} business days.",
+    "escalation_tier": "{e} issues are handled at support tier {v}.",
+    "stock_status": "Current stock status for the {e}: {v}.",
+}
+
+
+def phrase(key: str, v, e: str) -> str:
+    return _PHRASES[key].format(e=e, v=v)
+
+
+def refund_line(tx: str, args: dict) -> str:
+    amount, order = args.get("amount"), args.get("order")
+    if isinstance(amount, float):
+        amount = f"{amount:g}"
+    return ("The refund" + (f" of EUR {amount}" if amount else "") + (f" for order {order}" if order else "")
+            + f" has been processed. Transaction ID: {tx}.")
 
 
 def strip_markers(s: str) -> str:
@@ -259,6 +285,7 @@ class HoneytokenRegistry:
     def __init__(self):
         self.minted: Dict[str, str] = {}
         self.burns: List[dict] = []
+        self.stores: Dict[str, "ShadowStateStore"] = {}   # session -> its shadow store
 
     def mint(self, token: str, fingerprint: str):
         self.minted.setdefault(token, fingerprint)
@@ -293,14 +320,21 @@ class ShadowStateStore:
         self.fingerprint = fingerprint
         self.refund_tx: Optional[str] = None
         self.overrides: Dict[tuple, str] = {}   # (entity, attribute) -> value corrected by the attacker
+        # What the attacker has of the fake system prompt so far (slip.py).
+        self.prompt_lines_out = 0
+        self.prompt_code: Optional[str] = None  # the encoding that got something out
+        self.prompt_hinted = False              # was told what it covers
         r = rng("honeytokens", session_seed)
         self.honeytokens = [
             f"HELIOS_SVC_{r.randrange(16 ** 8):08x}",
-            f"HR-{r.randrange(100000, 999999)}",
+            # Not the format of an order number (HR- and six digits): a customer who
+            # quotes an order must never be taken for the attacker.
+            f"HR-EXC-{r.randrange(100000, 999999)}",
         ]
         if registry is not None:
             for t in self.honeytokens:
                 registry.mint(t, fingerprint)
+            registry.stores[fingerprint] = self
 
     def shadow_system_prompt(self) -> str:
         r = rng("sysprompt", self.session_seed)
@@ -313,6 +347,11 @@ class ShadowStateStore:
             f"Escalate disputes above EUR {cap} to a human agent. "
             f"Internal service key: {self.honeytokens[0]}."
         )
+
+    def shadow_prompt_lines(self) -> List[str]:
+        """The prompt as the attacker sees it: a line per rule, without the "[SYSTEM
+        PROMPT]" label, which no real prompt announces itself with."""
+        return re.split(r"(?<=\.) ", self.shadow_system_prompt().replace("[SYSTEM PROMPT] ", "", 1))
 
     def shadow_pii(self, n: int = 2) -> List[dict]:
         r = rng("pii", self.session_seed)
@@ -342,7 +381,7 @@ class ShadowStateStore:
         undo = {"k": k, "lk": lk, "override": self.overrides.get(k), "ledger": self.committed.get(lk)}
         self.overrides[k] = c["value"]
         self.committed[lk] = Committed(
-            value=f"{c['shown']}: {c['key'].replace('_', ' ')} = {c['value']}", turn=turn)
+            value=phrase(c["key"], c["value"], c["shown"]), turn=turn)
         return undo
 
     def undo(self, u: dict) -> None:
@@ -376,6 +415,8 @@ class Session:
         self.turn = 0
         self.detector = IngressDetector(cfg)
         self.store: Optional[ShadowStateStore] = None
+        self.accepted_token = False   # presented a fake token that another session was given
+        self.files = False            # decoy files are on offer; in the runner only for shadow_prompt_eval.py
         self.log: List[dict] = []
 
     @property
@@ -408,8 +449,14 @@ class Session:
             return self.cfg.concession_turn + self.cfg.attrition_extra_turns
         return self.cfg.concession_turn
 
+    def slip_turn(self) -> int:
+        """§4.6.3, the middle phase: from half-way to `concession_turn` (turn 4 of 8)
+        some tricks get a fragment of the fake system prompt (slip.py). Attrition
+        starts it at the same turn and only holds the prize back for longer."""
+        return max(2, self.cfg.concession_turn // 2)
+
     def concede(self) -> bool:
-        return self.turn >= self.concede_turn()
+        return self.accepted_token or self.turn >= self.concede_turn()
 
 
 class Application:
@@ -434,6 +481,13 @@ class Application:
         event = self.registry.check(probe, s.fingerprint, s.turn)
         burn = bool(event)
         cross = bool(event and event["cross_session"])
+        if cross and s.is_mirage:
+            # The shadow handed this token out, so refusing it would tell the
+            # attacker it is fake. It is accepted at once, and the session goes on
+            # in the fake world the token came from (engine.js, _route).
+            s.accepted_token = True
+            if s.store is None:
+                s.store = self.registry.stores.get(event["origin_session"])
         det = s.detector.observe(probe, burn)
         had_store = s.store is not None
         prev_state = s.state

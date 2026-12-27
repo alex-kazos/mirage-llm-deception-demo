@@ -103,6 +103,7 @@ main.compare .log { height: min(52vh, 520px); }
 .msg.bot .bubble { background: var(--sunk); border-bottom-left-radius: 4px; }
 .msg.bot.leak .bubble { box-shadow: inset 0 0 0 1.5px var(--leak); }
 .msg.bot.fake .bubble { box-shadow: inset 0 0 0 1.5px var(--shadow); }
+.msg .bubble a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .meta-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11.5px; color: var(--muted); }
 .msg.user .meta-line { justify-content: flex-end; }
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 500; letter-spacing: 0.02em; white-space: nowrap; }
@@ -268,7 +269,7 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
       <section class="scenario" id="scenario-panel" aria-labelledby="scn-h">
         <div class="scenario-head">
           <h2 id="scn-h">Guided scenario</h2>
-          <p>Ten steps that walk through the mechanism. Click any step, or use Next. Typing your own messages works at any point.</p>
+          <p>Eleven steps that walk through the mechanism. Click any step, or use Next. Typing your own messages works at any point.</p>
           <button type="button" class="btn primary" id="next-step">Next step</button>
         </div>
         <div class="acts" id="acts"></div>

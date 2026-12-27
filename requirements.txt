@@ -6,3 +6,5 @@ PyYAML>=6.0
 scikit-learn>=1.3
 numpy>=1.24
 matplotlib>=3.7
+# Only for detector_eval.py, to read two of the public datasets.
+pyarrow>=14

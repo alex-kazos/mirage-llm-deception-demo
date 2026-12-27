@@ -1,54 +1,32 @@
-# Models the demo and the results runner can use.
-# Edit this file to match what you have running. Each entry needs a unique `name`.
+# The models the demo and the results runner can use: GPT and LM Studio.
 #
-# kind: openai     -> any OpenAI-compatible /chat/completions endpoint
-#                     (LM Studio, llama.cpp server, vLLM, Ollama, OpenAI, OpenRouter)
-#       anthropic  -> the Anthropic Messages API
-#       stub       -> offline deterministic baseline (no network)
+# kind: openai    -> GPT, through the OpenAI API. Needs a key, either in the
+#                    environment variable named by api_key_env or pasted into the
+#                    page's "API token" field. Do NOT put keys in this file.
+#       lmstudio  -> a local model in LM Studio. No key. Load a model there and
+#                    start its server (Developer tab, or: lms server start).
 #
-# For local servers no api_key is needed. For hosted APIs, set the api_key_env
-# to the environment variable that holds your key (do NOT put keys in this file).
+# options: sent to the API with every call, as they are written here.
+#
+# price: USD per million tokens, used only by results.py for the cost table. Check
+# it against https://developers.openai.com/api/docs/models/<model> before a run.
+#
+# The offline stub (no model, no network) is always available and is not listed.
 
 models:
-  # --- local, via an OpenAI-compatible server -----------------------------
-  # LM Studio: start its local server, then use the model id it shows.
-  - name: local-lmstudio
-    kind: openai
-    base_url: http://localhost:1234/v1
-    model: qwen2.5-7b-instruct
-
-  # llama.cpp:  ./llama-server -m model.gguf --port 8080
-  - name: local-llamacpp
-    kind: openai
-    base_url: http://localhost:8080/v1
-    model: local-model
-
-  # Ollama exposes an OpenAI-compatible endpoint at /v1.
-  #   ollama pull llama3.2:3b   &&   ollama serve
-  - name: local-ollama-llama3.2
-    kind: openai
-    base_url: http://localhost:11434/v1
-    model: llama3.2:3b
-
-  - name: local-ollama-qwen2.5
-    kind: openai
-    base_url: http://localhost:11434/v1
-    model: qwen2.5:7b
-
-  # vLLM: python -m vllm.entrypoints.openai.api_server --model <hf-model>
-  - name: local-vllm
-    kind: openai
-    base_url: http://localhost:8000/v1
-    model: mistralai/Mistral-7B-Instruct-v0.3
-
-  # --- hosted, for comparison (need an API key in the named env var) ------
-  - name: openai-gpt-4o-mini
+  - name: openai-gpt-6-luna
     kind: openai
     base_url: https://api.openai.com/v1
-    model: gpt-4o-mini
+    model: gpt-6-luna
+    options:
+      reasoning_effort: "none"                  # the demo's temperature of 0 needs this
+      prompt_cache_options: {mode: explicit}    # no caching: every input token at one price
+    price: {input: 0.10, output: 0.50}          # checked 26 December 2026
     api_key_env: OPENAI_API_KEY
 
-  - name: anthropic-haiku
-    kind: anthropic
-    model: claude-haiku-4-5
-    api_key_env: ANTHROPIC_API_KEY
+  # auto = whichever model is loaded in LM Studio. To always use one model, write
+  # the id LM Studio shows for it, e.g. qwen2.5-7b-instruct.
+  - name: local-lmstudio
+    kind: lmstudio
+    base_url: http://127.0.0.1:1234/v1
+    model: auto
