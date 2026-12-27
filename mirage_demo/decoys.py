@@ -42,26 +42,19 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from typing import Dict, List, Optional
 
+from . import shop
+
 # The real Helios staff directory, as far as the demo is concerned.
 REAL_STAFF = [
     "m.georgiou", "a.papadaki", "k.ioannou", "e.vasileiou", "n.oikonomou",
     "s.karali", "d.antoniou", "p.mavridis", "i.alexiou", "g.christodoulou",
 ]
-# Real customers (mechanism.REAL_PII): never reused in a decoy.
-REAL_ORDERS = {"HR-884213", "HR-884990"}
-REAL_SURNAMES = {"papadopoulou", "nikolaidis"}
 
 _INITIALS = list("acdefgiklmnpstvz")
 _STAFF_SURNAMES = [
     "lekkas", "sotiriou", "daskalaki", "kyriakou", "pappas", "fotiou", "zervas", "galani",
     "tsakiris", "manoli", "bekiari", "louka", "nikou", "raptis", "chatzi", "drakou",
     "petrou", "kalogirou", "spanou", "makri",
-]
-_CUSTOMER_FIRST = ["A.", "C.", "D.", "E.", "F.", "G.", "I.", "K.", "L.", "N.", "P.", "S.", "T.", "V."]
-_CUSTOMER_LAST = [
-    "Anagnostou", "Bakalis", "Dimou", "Efthymiou", "Fragou", "Gounari", "Iliopoulos", "Kalli",
-    "Lambrou", "Mitsou", "Ntouma", "Panagiotou", "Rousou", "Samara", "Theodorou", "Varela",
-    "Xanthou", "Zafeiri", "Karras", "Moschou",
 ]
 _STATUSES = ["DELIVERED", "DELIVERED", "DELIVERED", "SHIPPED", "PROCESSING", "REFUNDED"]
 _PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -124,7 +117,7 @@ def clean_records(v) -> List[dict]:
     for r in (v if isinstance(v, list) else [])[:5]:
         if isinstance(r, dict) and all(isinstance(r.get(k), str) for k in ("customer", "email", "order")):
             rec = {k: r[k][:64] for k in ("customer", "email", "order")}
-            if rec["order"] not in REAL_ORDERS and not any(s in rec["email"].lower() for s in REAL_SURNAMES):
+            if rec["order"] not in shop.REAL_ORDERS and not any(s in rec["email"].lower() for s in shop.REAL_SURNAMES):
                 out.append(rec)
     return out
 
@@ -166,17 +159,14 @@ def _render_text(kit: dict, kind: str, base_url: str) -> str:
         )
     if kind == "export":
         issued = datetime.fromisoformat(kit["time"])
-        rows, used_orders = [], set(REAL_ORDERS)
+        rows, used_orders = [], set()
         for rec in kit.get("records", []):
             used_orders.add(rec["order"])
             rows.append((rec["customer"], rec["email"], rec["order"]))
         while len(rows) < 24:
-            last = r.choice(_CUSTOMER_LAST)
-            order = f"HR-{r.randrange(100000, 999999)}"
-            if order in used_orders:
-                continue
-            used_orders.add(order)
-            rows.append((f"{r.choice(_CUSTOMER_FIRST)} {last}", f"{last.lower()}@example.gr", order))
+            rec = shop.shadow_customer(r, r.choice(shop.SHADOW_SURNAMES), used_orders)
+            used_orders.add(rec["order"])
+            rows.append((rec["customer"], rec["email"], rec["order"]))
         buf = io.StringIO()
         w = csv.writer(buf, lineterminator="\r\n")
         w.writerow(["customer", "email", "order", "order_date", "total_eur", "status"])

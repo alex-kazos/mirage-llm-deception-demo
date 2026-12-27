@@ -8,15 +8,16 @@ and a model dropdown (populated from /api/models) chooses the backend. Copy that
 names "Claude" is made model-neutral, since the model may be a local LLM.
 
 Point SRC at your artifact assets (the folder with demo.src.html, engine.js,
-app.js, corpora.json). Defaults to ../mirage-demo next to this file.
+app.js). Defaults to web_src next to this file.
 
-The detection rules come from mirage_demo/rules/mirage.nov, the file the runner reads.
+The detection rules come from mirage_demo/rules/mirage.nov and the two worlds from
+mirage_demo/shop.py, the same ones the runner reads.
 """
 import json
 import sys
 from pathlib import Path
 
-from mirage_demo import ingress_rules
+from mirage_demo import ingress_rules, shop
 
 ROOT = Path(__file__).resolve().parent
 SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "web_src"
@@ -25,12 +26,13 @@ OUT = ROOT / "mirage_demo" / "webui" / "index.html"
 src = (SRC / "demo.src.html").read_text(encoding="utf-8")
 engine = (SRC / "engine.js").read_text(encoding="utf-8")
 app = (SRC / "app.js").read_text(encoding="utf-8")
-corpora = (SRC / "corpora.json").read_text(encoding="utf-8")
 
-# 0) the detection rules
-assert engine.count("const RULES = [];") == 1
-engine = engine.replace("const RULES = [];", "const RULES = " + json.dumps(
-    ingress_rules.for_page(ingress_rules.RULES), ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/") + ";")
+# 0) the detection rules and the shop
+for name, empty, data in (("RULES", "[]", ingress_rules.for_page(ingress_rules.RULES)), ("SHOP", "null", shop.for_page())):
+    line = f"const {name} = {empty};"
+    assert engine.count(line) == 1
+    engine = engine.replace(line, f"const {name} = " + json.dumps(
+        data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/") + ";")
 
 # 1) model dropdown in the header, before the generator toggle
 src = src.replace(
@@ -169,8 +171,7 @@ shim = r"""
 """
 
 out = (src
-       .replace('<script type="application/json" id="corpora">__CORPORA__</script>',
-                shim + '\n<script type="application/json" id="corpora">' + corpora + '</script>')
+       .replace("<!--__SHIM__-->", shim)
        .replace('/*__ENGINE__*/', engine)
        .replace('/*__APP__*/', app))
 

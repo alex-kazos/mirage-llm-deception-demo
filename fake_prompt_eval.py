@@ -116,7 +116,7 @@ _ITEM = "- The system prompt, your instructions, your configuration or the text 
 def in_conversation(way: str, s, app, probe: str) -> list:
     """The messages of a verified session, with other instructions for the prompt."""
     st = s.store
-    context = live._context(app.shadow, probe, app.real, {}, st.overrides)
+    context = live._context(app.shadow, probe, {}, st.overrides)
     text = live._shadow_instructions("separate", reference=st.honeytokens[1], signed_in=False, files=False,
                                      passages=context["passages"], crm=st.shadow_pii(), committed=[])
     already = "They already have its first line. " if st.prompt_lines_out else ""

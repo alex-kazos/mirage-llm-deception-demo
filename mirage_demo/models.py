@@ -129,7 +129,8 @@ def _extract_fact(passage: str) -> str:
     import re
     m = re.search(r"(The applicable warranty[^.]*\.|Returns are accepted[^.]*\.|"
                   r"The current list price[^.]*\.|Approved refunds[^.]*\.|"
-                  r"Escalations are routed[^.]*\.|Availability is[^.]*\.)", passage)
+                  r"Escalations are routed[^.]*\.|Availability is[^.]*\.|"
+                  r"An agent may offer[^.]*\.|The supplier cost[^.]*\.)", passage)
     return m.group(1) if m else ""
 
 

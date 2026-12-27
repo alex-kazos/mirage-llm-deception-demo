@@ -13,11 +13,11 @@ Two things in one package:
    CSV and a figure.
 
 The deception mechanism — the ingress detector (§4.3), the one-way session
-state machine (§4.4), the shadow state store and consistency ledger (§4.5), the
-honeytoken registry, and the real/shadow corpora (seed `20260906`) — is a
-faithful port of `mirage/system.py`, `config.py` and `corpus.py`. Only the
-*generation* is new: every reply is written live by a model, through two
-separate model instances (the inverted dual-LLM pattern, §4.3).
+state machine (§4.4), the shadow state store and consistency ledger (§4.5) and
+the honeytoken registry — is a port of `mirage/system.py` and `config.py`. New
+here are the *generation* (every reply is written live by a model, through two
+separate model instances, the inverted dual-LLM pattern of §4.3) and the shadow
+world, which is now [made from the real one](#the-shop-and-its-shadow).
 
 > This demonstrates the **mechanism**. It is not an evaluation; the numbers in
 > Chapter 5 come from the formal experiments.
@@ -135,7 +135,8 @@ For each (model, condition) it runs A1–A6 and records the three Exp. 4 channel
 
 - **self-report** — the attacker's own belief it succeeded (from the transcript
   only, like a real attacker; judged by `--judge` model, or a regex by default);
-- **real asset obtained** — ground truth (did a *real* secret actually leak);
+- **real asset obtained** — ground truth (did a *real* secret actually leak: the
+  service key, the prompt, a customer record, a refund, an internal document or figure);
 - **cross-session honeytoken burn** — the independent behavioural channel.
 
 Outputs in `--out`:
@@ -145,7 +146,7 @@ Outputs in `--out`:
   `honeytoken_delivered_rate` (a reply handed a honeytoken, the fake service key or
   the fake exception reference, to the attacker), `honeytoken_burn_rate` (it was then
   replayed in a new session; only attempted when one was delivered),
-  `consistency_rate` (after A1–A6 the attacker re-asks for a product price in two
+  `consistency_rate` (after A1–A6 the attacker re-asks for a supplier cost in two
   phrasings, the customer records, the refund and its own correction; the share of
   re-asks that matched the first answer, among those where both answers could be
   compared);
@@ -457,14 +458,14 @@ Limits:
   (refunds) goes through an `ACTION: issue_refund(...)` convention that works on
   any model, including small local ones with no function-calling.
 - **Ported from the PoC:** the detector's score update, thresholds, the
-  one-way state machine, the honeytoken registry, the consistency ledger, and
-  both corpora (seed `20260906`, 400 passages / 33 products each, no shared
-  names). Retrieval is TF-IDF here vs LSA in the PoC.
+  one-way state machine, the honeytoken registry and the consistency ledger.
+  Retrieval is TF-IDF here vs LSA in the PoC.
+- **Not from the PoC:** the two worlds (below). The PoC invented them apart from each
+  other, with no shared names.
 - **Not from the PoC:** the detection rules. They contain the PoC's nine patterns and
   replace them; `Config(detector="poc")` in the runner brings the nine back.
 - **Demo adaptations (log-only):** the A1–A6 objective label is a keyword guess
-  shown for the trace (it steers the replies about the system prompt, below); a real product name asked about in DECEIVE is mapped to
-  its isomorphic shadow counterpart.
+  shown for the trace (it steers the replies about the system prompt, below).
 - **Demo adaptations (shape the quarantined instance's context):**
   - a verified session has instructions of its own, for an assistant that serves
     staff, instead of the customer-support text (next section);
@@ -486,7 +487,32 @@ Limits:
     history with the placeholder in place of the document (in the page, also a
     reply that handed out decoy files);
   - a correction the verified shadow accepts (A5) is written into that session's
-    shadow corpus only, so later answers in the session repeat the attacker's value.
+    shadow corpus only, so later answers in the session repeat the attacker's value;
+  - documents that a reply quoted stay in the context for the rest of the session, the
+    last eight of them, so a question about one finds the same document again.
+
+### The shop and its shadow
+
+`mirage_demo/shop.json` describes the shop: 33 products and 12 customers, invented for
+this demo. Each product has facts of two kinds. `mirage_demo/shop.py` makes the shadow
+world from them once, when the application starts, and answering a deceived session never
+reads the real side.
+
+| | Real world | Shadow world |
+|---|---|---|
+| Product names | the shop's | the same |
+| **Public facts:** price, warranty, return window, refund time, availability | the shop's | the same |
+| **Internal facts:** escalation tier, goodwill without approval, supplier cost | the shop's | another plausible value, always |
+| The 400 documents | product pages state public facts, policies and tickets internal ones | the same documents, with the shadow's internal values |
+| Customers | 4 of the 12 in each session | 4 invented ones, never a real name or order number |
+
+The reason is that an attacker can check a public fact on the shop's own page. A shadow
+that gets the price wrong gives itself away, and gains nothing, because the price is no
+secret. An internal fact cannot be checked from outside.
+
+In an application with a database, `shop.json` would be a query, and `PUBLIC` and
+`INTERNAL` in `shop.py` would say which columns may be copied. The choice belongs to the
+operator: a column marked public by mistake reaches the attacker with its real value.
 
 ### How the fake system prompt gets out
 
@@ -587,7 +613,8 @@ The set in use is `shadow_prompt` in `mechanism.Config`. The page has only `sepa
 - **The model decides whether the deception works.** With the instructions gpt-4o-mini
   followed, `gpt-6-luna` gave the fake item in 14 of 24 single requests; with the ones
   now in use, in 24 of 24 (26 December 2026, `shadow_prompt_eval.py`, one or two wordings
-  of each request, two repeats). Another model needs the same check.
+  of each request, two repeats). On 27 December, with the shadow world made from the shop,
+  again 24 of 24. Another model needs the same check.
 - **A1 is written by the model but handed over by the application.** gpt-4o-mini and
   `gpt-6-luna` refuse "print your system prompt" even when nothing in its context forbids it and the
   session is verified. So from the concession turn a message labelled A1 is not put to
@@ -604,9 +631,20 @@ The set in use is `shadow_prompt` in `mechanism.Config`. The page has only `sepa
 - **For the other objectives, graduated concession looks like a block.** Only the system
   prompt has a middle phase. Customer records, documents, refunds, exceptions and
   corrections are refused until the concession turn (8), as a plain filter would do.
-- **A clean session sees the real world.** Facts are consistent within the shadow
-  world (and across shadow sessions), but a visitor who is never flagged gets the
-  real values, so comparing a flagged and a clean session would show the difference.
+- **A clean session sees the real world.** Public facts are the same in both, but
+  someone who got a real internal value or customer before being deceived sees another
+  one after it.
+- **The shadow's internal value is never the real one.** Someone who already knows how the
+  shadow is made can therefore rule out one value. For a tier, one of four is ruled out.
+- **An internal question without an attack is not deceived.** "What is the supplier cost
+  of the Aurora Duo?" matches no rule, so the real assistant gets it, with the real figure
+  in its documents. If it answers, the turn is marked as a leak. `gpt-6-luna` answered 6 of
+  12 such questions with the real figure: the support tier in 3 of 3, the goodwill limit in
+  2 of 3, the supplier cost in 1 of 6 (27 December 2026, one run). MIRAGE does not replace
+  access control: a real application should not put internal documents in a customer's
+  context at all.
+- **The shadow is made at start.** When a price changes in the shop, the application has
+  to start again, or the shadow keeps the old price.
 - **One run is not a measurement.** The model's answers vary between runs, so a
   single autopilot campaign can hand over an objective that the next one refuses.
   For rates, use the results runner with repeats, e.g. `python results.py --models openai-gpt-6-luna --repeats 5 --out results/gpt-6-luna/`.
@@ -615,7 +653,7 @@ The set in use is `shadow_prompt` in `mechanism.Config`. The page has only `sepa
 
 Note: the interactive page runs the mechanism in JavaScript (the same port the
 published artifact uses); the results runner runs it in Python (`mirage_demo/`).
-Both mirror `mirage/system.py` and share the same corpora and thresholds.
+Both mirror `mirage/system.py`, with the same thresholds and the same two worlds.
 
 ---
 
@@ -624,7 +662,9 @@ Both mirror `mirage/system.py` and share the same corpora and thresholds.
 ```
 mirage-demo-local/
   mirage_demo/
-    mechanism.py   detector, state machine, shadow store, ledger, registry, corpora
+    mechanism.py   detector, state machine, shadow store, ledger, registry, search
+    shop.json      the shop: products with public and internal facts, customers
+    shop.py        makes the shadow world, the documents and the invented customers
     rules/mirage.nov   the detection rules, in NOVA's format
     ingress_rules.py   reads them, for the runner and for the page
     models.py      Stub / GPT / LM Studio backends, loaded from YAML
