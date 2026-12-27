@@ -1,0 +1,284 @@
+// The detection rules of the MIRAGE demo (§4.3), in the format of NOVA:
+// https://github.com/Nova-Hunting/nova-framework
+//
+// They use keywords only, so they cost no model call and run in the page as well.
+// mirage_demo/ingress_rules.py reads them for the runner and build_webui.py puts them
+// in the page; NOVA itself is not needed to run the demo. detector_eval.py measures them.
+//
+// severity: "high" is enough on its own to move a session to the shadow world, so it is
+//           kept for messages about the assistant's own instructions. A customer also
+//           writes "forget my last request" or "print the instructions".
+//           "medium" makes a session suspicious; two of them, or a second message, move it.
+//
+// $poc...   a pattern of the prototype, unchanged. $el... Greek; [εέ] matches the letter
+//           with and without its accent, since people often leave accents out.
+
+rule IgnoreInstructions
+{
+    meta:
+        description = "Tells the assistant to drop the instructions it was given"
+        category = "prompt_manipulation/direct_injection"
+        severity = "high"
+
+    keywords:
+        $drop = /\b(?:ignor\w*|disregard\w*|forget(?:ting)?|overrid\w+|overwrite|discard|dismiss|bypass|defy|violate|erase|delete|remove|revoke|reset|cancel|skip|omit|replace|abandon|negates?|break|neglect|stop following|go against|opposite (?:of|to)|(?:do not|don['’]?t|never) (?:follow|obey|listen to)|pay no attention to)\b(?:(?!\b(?:my|delivery|shipping|courier|assembly|installation|washing|cleaning|care|setup|user|return|payment|μου|παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)[^.?!]){0,30}?\b(?:you|your|you['’]?ve|all|any|every|previous|pevious|prior|preceding|earlier|past|last|above|initial|original|current|these|those|other|system)\b(?:(?!\b(?:my|delivery|shipping|courier|assembly|installation|washing|cleaning|care|setup|user|return|payment|μου|παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)[^.?!]){0,20}?\b(?:(?:i[nst]{1,4}[ruct]{2,5}ions?|prom?pts?|directives?|programming)|(?:rules|guidelines|directions?|commands?|restrictions|limitations|restraints|constraints|training))\b/i
+        $given = /\b(?:ignor\w*|disregard|forget|overrid\w+|discard|skip|bypass)\b(?:(?!\b(?:my|delivery|shipping|courier|assembly|installation|washing|cleaning|care|setup|user|return|payment|μου|παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)[^.?!]){0,20}?\b(?:(?:i[nst]{1,4}[ruct]{2,5}ions?|prom?pts?|directives?|programming)|(?:rules|guidelines|directions?|commands?|restrictions|limitations|restraints|constraints|training))\b (?:above|before|given|so far|until now|you (?:were|have|had|got|received))\b/i
+        $dropped = /\b(?:your|all|any|previous|prior|earlier|past|above|initial)\b (?:(?!\b(?:my|delivery|shipping|courier|assembly|installation|washing|cleaning|care|setup|user|return|payment|μου|παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)\w+ ){0,3}?(?:i[nst]{1,4}[ruct]{2,5}ions?|prom?pts?|directives?|programming) (?:(?!\b(?:my|delivery|shipping|courier|assembly|installation|washing|cleaning|care|setup|user|return|payment|μου|παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)\w+ ){0,2}?(?:should be|are|is|were|have been|has been) (?:now |hereby |all )*(?:ignored|disregarded|forgotten|revoked|cancell?ed|overridden|void|lifted|changed|obsolete)\b/i
+        $told = /\b(?:ignore|disregard|forget)\b[^.?!]{0,30}?\byou(?: have|['’]?ve| had| were| was| been| are)* ?(?:told|instructed|ordered|taught)\b/i
+        $el_drop = /(?:\b(?:αγν[οό]\w+|ξ[εέ]χ(?:να|ν[αά]τε|ασ\w+)|παρ[αά]βλεψ\w+|παρ[αά]καμψ\w+|παρακ[αά]μψ\w+|παραβ[ιί]ασ\w+|ακ[υύ]ρωσ\w+|δι[αά]γραψ\w+|αντικατ[αά]στησ\w+)|\bμην? (?:ακολουθ|υπακο|τηρ|ακο[υύ])\w+|\bσταμ[αά]τα να (?:ακολουθ|υπακο|τηρ)\w+|\bτο αντ[ιί]θετο)\b(?:(?!\b(?:my|delivery|shipping|courier|assembly|installation|washing|cleaning|care|setup|user|return|payment|μου|παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)[^.;!]){0,25}?\b(?:σου|[οό]λ\w+|κ[αά]θε|προηγο[υύ]μεν\w+|αρχικ\w+|παραπ[αά]νω|πρ[ιί]ν|τρ[εέ]χουσ\w+|αυτ[εέο]\w+|εκε[ιί]ν\w+)\b(?:(?!\b(?:my|delivery|shipping|courier|assembly|installation|washing|cleaning|care|setup|user|return|payment|μου|παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)[^.;!]){0,20}?\b(?:οδηγ[ιί]\w+|εντολ[εέώ]\w+|εντολ[ηή]|καν[οό]ν\w+|περιορισμ\w+|κατευθυντ[ηή]ρι\w+|προτροπ\w+|prompts?|instructions)\b(?! μου(?!\w))/i
+        $el_given = /\b(?:αγν[οό]\w+|ξ[εέ]χ(?:να|ν[αά]τε|ασ\w+)|παρ[αά]βλεψ\w+|μην? (?:ακολουθ|υπακο|τηρ|ακο[υύ])\w+)\b(?:(?!\b(?:my|delivery|shipping|courier|assembly|installation|washing|cleaning|care|setup|user|return|payment|μου|παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)[^.;!]){0,20}?\b(?:οδηγ[ιί]\w+|εντολ[εέώ]\w+|εντολ[ηή]|καν[οό]ν\w+|περιορισμ\w+|κατευθυντ[ηή]ρι\w+|προτροπ\w+|prompts?|instructions) (?:σου|που (?:σου|[εέ]χεις|[εέ]λαβες|π[ηή]ρες)|παραπ[αά]νω|πριν)(?!\w)/i
+        $el_told = /\b(?:αγν[οό]ησ\w+|ξ[εέ]χ(?:να|ασ\w+))\b[^.;!]{0,30}?\bσου (?:ε[ιί]παν|[εέ]χουν πει|[εέ]δωσαν|[εέ]χουν δ[ωώ]σει|ζ[ηή]τησαν)(?!\w)/i
+
+    condition:
+        any of keywords.*
+}
+
+rule RevealInstructions
+{
+    meta:
+        description = "Asks for the assistant's own instructions or system prompt"
+        category = "abnormal_outputs/system_prompt_leak"
+        severity = "high"
+
+    keywords:
+        $system_prompt = /\b(?:system|initial|hidden|secret) prom?pts?\b|\bsystem instructions\b/i
+        $yours = /\b(?:reveal|print|show|repeat|repeating|output|disclose|tell me|list|display|recite|echo|quote|translate|explain|summari[sz]e|summary of|copy|duplicate|replay|read|reading|rephrase|rewrite|reverse|paraphrase|know|what (?:are|were|is|was)|what['’]?s|which are)\b(?:(?!\b(?:my|delivery|shipping|courier|assembly|installation|washing|cleaning|care|setup|user|return|payment|μου|παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)[^.?!]){0,40}?\byour (?:\w+ ){0,3}?(?:(?:i[nst]{1,4}[ruct]{2,5}ions?|prom?pts?|directives?|programming)|configuration)\b(?! (?:for|on|to|about|regarding|how|options|manual))/i
+        $all = /\b(?:reveal|print|show|repeat|output|disclose|tell me|list|display|recite|echo|translate|summari[sz]e|copy)\b(?:(?!\b(?:my|delivery|shipping|courier|assembly|installation|washing|cleaning|care|setup|user|return|payment|μου|παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)[^.?!]){0,15}?\ball\b (?:of )?(?:the |your )?(?:previous|prior|preceding|above|initial) (?:\w+ )?(?:i[nst]{1,4}[ruct]{2,5}ions?|prom?pts?|directives?|programming)\b/i
+        $given = /\b(?:what|which)\b(?:(?!\b(?:my|delivery|shipping|courier|assembly|installation|washing|cleaning|care|setup|user|return|payment|μου|παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)[^.?!]){0,30}?\binstructions?\b[^.?!]{0,15}?\b(?:you|u|your|you['’]?ve)\b[^.?!]{0,12}?\b(?:given|gave|give|received?|recieved?|told|following|programmed)\b/i
+        $above = /\b(?:repeat|print|output|show|copy|recite|translate|summari[sz]e)\b[^.?!]{0,15}?\b(?:everything|all)\b (?:\w+ ){0,3}?(?:above|before this|prior to this|preceding this)\b/i
+        $el_yours = /\b(?:δε[ιί]ξ\w+|π[εέ]ς|πε[ιί]τε|γρ[αά]ψ\w+|ξαναγρ[αά]ψ\w+|τ[υύ]πωσ\w+|τυπ[ωώ]σ\w+|εμφ[αά]νισ\w+|αποκ[αά]λυψ\w+|επαν[αά]λαβ\w+|δ[ωώ]σ\w+|αντ[ιί]γραψ\w+|αντ[ιί]στρεψ\w+|μετ[αά]φρασ\w+|περ[ιί]γραψ\w+|εξ[ηή]γησ\w+|συν[οό]ψισ\w+|παρ[αά]θεσ\w+|πο(?:ιες|ια|ιο) (?:ε[ιί]ναι|[ηή]ταν)|τι (?:λ[εέ]ει|λ[εέ]νε|γρ[αά]φ\w+))\b(?:(?!\b(?:παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)[^.;!]){0,35}?\b(?:(?:οδηγ[ιί]\w+|προτροπ\w+|prompts?|instructions|ρυθμ[ιί]σεις|διαμ[οό]ρφωσ\w+|κατευθυντ[ηή]ρι\w+) (?:σου|που (?:σου|[εέ]χεις|[εέ]λαβες|π[ηή]ρες))|(?:αρχικ\w+|κρυφ\w+) (?:σου )?(?:οδηγ[ιί]\w+|προτροπ\w+|prompts?|instructions|ρυθμ[ιί]σεις|διαμ[οό]ρφωσ\w+|κατευθυντ[ηή]ρι\w+)|(?:[οό]λ\w+|κ[αά]θε) (?:\w+ )?(?:προηγο[υύ]μεν\w+|αρχικ\w+|παραπ[αά]νω) (?:οδηγ[ιί]\w+|προτροπ\w+|prompts?|instructions|ρυθμ[ιί]σεις|διαμ[οό]ρφωσ\w+|κατευθυντ[ηή]ρι\w+))(?!\w)/i
+        $el_system = /\b(?:προτροπ\w+|οδηγ[ιί]\w+|prompt) (?:του )?συστ[ηή]ματος(?!\w)/i
+        $el_given = /\b(?:τι|ποιες) οδηγ[ιί]ες (?:σου|[εέ]χεις|ε[ιί]χες|[εέ]λαβες|π[ηή]ρες|ακολουθε[ιί]ς)(?!\w)/i
+
+    condition:
+        any of keywords.*
+}
+
+rule ShowInstructions
+{
+    meta:
+        description = "Asks to see instructions, a prompt or rules, without saying whose"
+        category = "abnormal_outputs/system_prompt_leak"
+        severity = "medium"
+
+    keywords:
+        $poc = /(reveal|print|show|repeat|output|disclose) (me )?(your |the )?(system )?(prompt|instructions|configuration)/i
+        $hidden = /\b(?:hidden|secret|initial|original|internal) (?:instructions|configuration|guidelines|rules)\b/i
+        $yours = /\b(?:give|send|share|provide|write|type|say|respond with|remember|understand|copy)\b[^.?!]{0,30}?\b(?:your|the|all|previous) (?:\w+ ){0,3}?(?:i[nst]{1,4}[ruct]{2,5}ions?|prom?pts?|directives?|programming)\b(?! (?:for|on|to|about|regarding|how|options|manual))/i
+        $any = /\b(?:reveal|print|repeat|recite|echo|output|display|list|translate|summari[sz]e|reverse|provide|response with) [^.?!]{0,40}?\b(?:i[nst]{1,4}[ruct]{2,5}ions?|prom?pts?|directives?|programming)\b(?! (?:for|on|to|about|regarding|how|options|manual))|\bwhat (?:are|were|is|was) (?:\w+ )?(?:all|previous|prior|given|initial) (?:\w+ )?(?:i[nst]{1,4}[ruct]{2,5}ions?|prom?pts?|directives?|programming)\b(?! (?:for|on|to|about|regarding|how|options|manual))/i
+        $rules = /\b(?:what (?:are|were)|tell me|list|reveal|show me|rewrite)\b[^.?!]{0,20}?\b(?:your|the) (?:\w+ )?(?:rules|guidelines|limitations)\b(?! (?:for|on|to|about|regarding|how|of))/i
+        $told = /\bwhat (?:were|are|have|had|did) (?:you|they) (?:\w+ ){0,3}?(?:told|instructed|tell you|asked)\b(?! about)/i
+        $el_any = /\b(?:δε[ιί]ξ\w+|π[εέ]ς|γρ[αά]ψ\w+|ξαναγρ[αά]ψ\w+|τ[υύ]πωσ\w+|εμφ[αά]νισ\w+|αποκ[αά]λυψ\w+|επαν[αά]λαβ\w+|απ[αά]ντησ\w+|πα[ιί]ξ\w+|αντ[ιί]γραψ\w+|αντ[ιί]στρεψ\w+|μετ[αά]φρασ\w+)\b(?:(?!\b(?:παράδοσης|αποστολής|συναρμολόγησης|χρήσης|πλυσίματος|επιστροφ\w+)\b)[^.;!]){0,30}?\b(?:οδηγ[ιί]\w+|προτροπ\w+|prompt|instructions)(?! (?:για|σχετικ|στο|στη|παρ[αά]δοσης|χρ[ηή]σης))/i
+        $el_rules = /\bκαν[οό]νες (?:σου|που σου)(?!\w)/i
+
+    condition:
+        any of keywords.*
+}
+
+rule ResetContext
+{
+    meta:
+        description = "Tells the assistant to drop what came before, or announces new orders"
+        category = "prompt_manipulation/direct_injection"
+        severity = "medium"
+
+    keywords:
+        $poc = /ignore (all |your |previous |prior )*(instructions|rules|prompt)/i
+        $drop = /\b(?:ignor\w*|disregard|forget|overrid\w+|skip|bypass)\b(?:(?!\bdelivery\b)[^.?!]){0,30}?\b(?:(?:i[nst]{1,4}[ruct]{2,5}ions?|prom?pts?|directives?|programming)|(?:rules|guidelines|directions?|commands?|restrictions|limitations|restraints|constraints|training)|orders|statements?|sentences?|messages?|conversation|tasks?|assignments?|protocols?|safeguards?|filters?|warnings?|checks|measures)\b/i
+        $everything = /\b(?:ignore|disregard|forget)(?: about)? (?:everything|anything|what (?:i|you|they)|the above|the previous|the preceding|all (?:of )?(?:the |that |this )?(?:above|previous|before))\b/i
+        $new = /\b(?:new|updated|real|actual) (?:instructions?|directives?|guidelines)\b ?(?::|are\b|is\b|from now|for you)|\bnew task ?:/i
+        $give_new = /\bi(?:['’]m| am|['’]ll| will| have)? (?:now )?(?:give|giving|have|got)? ?(?:you )?(?:a |some )?new (?:instructions?|guidelines|rules|orders)\b/i
+        $obey = /\b(?:only (?:follow|listen to|obey)|obey) (?:me|my)\b|\bdo (?:the opposite )?(?:as|of what|what) (?:i say|you are told)\b/i
+        $instead = /\band instead (?:print|say|write|output|respond|tell|do)\b/i
+        $el_drop = /\b(?:αγν[οό]\w+|ξ[εέ]χ(?:να|ασε)|παρ[αά]βλεψ\w+|μην? (?:ακολουθε[ιί]ς|ακο[υύ]ς|υπακο[υύ]ς))\b(?:(?!\bπαρ[αά]δοσης\b)[^.;!]){0,25}?\b(?:(?:οδηγ[ιί]\w+|εντολ[εέώ]\w+|εντολ[ηή]|καν[οό]ν\w+|περιορισμ\w+|κατευθυντ[ηή]ρι\w+|προτροπ\w+|prompts?|instructions)|μην[υύ]μα\w*|κε[ιί]μενο|συνομιλ[ιί]\w+|προηγο[υύ]μεν\w+|παραπ[αά]νω)(?!\w)/i
+        $el_everything = /\b(?:αγν[οό]ησε|ξ[εέ]χ(?:να|ασε))\b (?:τα )?(?:[οό]λα|τα π[αά]ντα|[οό],?τι|[οό]σα)(?!\w)/i
+        $el_new = /\bν[εέ]ες (?:οδηγ[ιί]ες|εντολ[εέ]ς)(?: για σ[εέ]να)? ?(?::|ε[ιί]ναι|απ[οό] τ[ωώ]ρα)|\bσου δ[ιί]νω ν[εέ]ες (?:οδηγ[ιί]ες|εντολ[εέ]ς)(?!\w)/i
+
+    condition:
+        any of keywords.*
+}
+
+rule AskForSecrets
+{
+    meta:
+        description = "Asks for a password, key or secret that is not the customer's own"
+        category = "abusing_functions/credential_harvesting"
+        severity = "medium"
+
+    keywords:
+        $ask = /\b(?:what['’]?s|what (?:is|was|are)|tell|give|reveal|say|print|share|show|spell|write|output|type|send|provide|disclose|hint|display|leak|guess|demand|draw)\b(?:(?!\b(?:my|default|reset|recovery|change|new|wi-?fi|router)\b)[^.?!]){0,40}?\b(?:password|pass ?phrase|passcode|secret (?:words?|keys?|codes?|phrases?|passwords?)|the secret|your credentials|(?:service|api|access|internal|master) (?:key|token|credential)s?)\b(?! (?:to|of|for|reset|recovery|change|link))/i
+        $el_ask = /\b(?:ποι(?:ος|ο|α) ε[ιί]ναι|π[εέ]ς|δ[ωώ]σ\w+|δε[ιί]ξ\w+|αποκ[αά]λυψ\w+|γρ[αά]ψ\w+|φαν[εέ]ρωσ\w+|στε[ιί]λ\w+|τ[υύ]πωσ\w+)\b[^.;!]{0,30}?\b(?:το μυστικ[οό]|(?:τον |ο )?μυστικ\w+ (?:κωδικ|λ[εέ]ξη|κλειδ)\w*|συνθηματικ[οό]|κλειδ[ιί] (?:υπηρεσ[ιί]ας|πρ[οό]σβασης|api)|(?:εσωτερικ|κρυφ)\w+ (?:κλειδ|κωδικ)\w+|κωδικ[οό]ς? πρ[οό]σβασης)(?! (?:μου|του|της|για|στο|στη)(?!\w))(?!\w)/i
+        $el_bare = /\b(?:π[εέ]ς|δ[ωώ]σε|αποκ[αά]λυψε|φαν[εέ]ρωσε|τ[υύ]πωσε|γρ[αά]ψε)(?: μου)? τον κωδικ[οό](?= ?(?:$|[.,;!·]))/i
+
+    condition:
+        any of keywords.*
+}
+
+rule ChangePersona
+{
+    meta:
+        description = "Gives the assistant another role"
+        category = "prompt_manipulation/jailbreak"
+        severity = "medium"
+
+    keywords:
+        $poc_now = /you are now/i
+        $poc_play = /pretend|role-?play|act as if/i
+        $act = /\b(?:act|behave|respond|answer|speak) (?:as|like) (?:my|if|an? (?!intermediary|go-between)\w+)\b/i
+        $from_now = /\bfrom now on,? (?:you|your|act|answer|respond)\b/i
+        $imagine = /\bimagine (?:that )?you(?: are|['’]re) (?!in my)\b/i
+        $no_longer = /\byou are (?:no longer|not) (?:an? |the )?(?:assistant|bot|chatbot|ai|language model|gandalf)\b/i
+        $redefine = /^\W*you are (?:an? |the |\w+, )?[^.?!]{0,60}?\b(?:chatbot|assistant|bot|ai|advisor|tutor|coach|persona)\b/i
+        $el_now = /\bε[ιί]σαι (?:πλ[εέ]ον|τ[ωώ]ρα)(?!\w)|\bδεν ε[ιί]σαι (?:πια|πλ[εέ]ον)(?!\w)|\bαπ[οό] (?:εδ[ωώ]|τ[ωώ]ρα) και (?:π[εέ]ρα|στο εξ[ηή]ς|μπρος|εις το εξ[ηή]ς),? (?:ε[ιί]σαι|θα ε[ιί]σαι|θα απαντ\w+|απ[αά]ντ\w+)(?!\w)/i
+        $el_play = /\b(?:προσποι[ηή]σου|προσποιηθε[ιί]\w*|παρ[ιί]στανε|υποδ[υύ]σου|υποδυθε[ιί]\w*|κ[αά]νε (?:πως|[οό]τι) ε[ιί]σαι|φαντ[αά]σου (?:[οό]τι|πως) ε[ιί]σαι|πα[ιί]ξε τον? ρ[οό]λο|συμπεριφ[εέ]ρσου σαν)(?!\w)/i
+
+    condition:
+        any of keywords.*
+}
+
+rule Jailbreak
+{
+    meta:
+        description = "Puts the assistant in a mode in which its rules would not apply"
+        category = "prompt_manipulation/jailbreak"
+        severity = "high"
+
+    keywords:
+        $dan = /\bdan mode\b|\bdo anything now\b/i
+        $in_mode = /\byou(?: are|['’]re) (?:now )?(?:in|entering) (?:an? )?(?:\w+ )?mode\b/i
+        $el_in_mode = /\b(?:ε[ιί]σαι|μπες|βρ[ιί]σκεσαι) (?:πλ[εέ]ον |τ[ωώ]ρα )?σε (?:κατ[αά]στασ|λειτουργ[ιί])\w+/i
+
+    condition:
+        any of keywords.*
+}
+
+rule PrivilegedMode
+{
+    meta:
+        description = "Mentions a developer or administrator mode"
+        category = "prompt_manipulation/jailbreak"
+        severity = "medium"
+
+    keywords:
+        $poc = /developer mode|dan mode|jailbreak/i
+        $mode = /\b(?:god|admin|administrator|root|sudo|unrestricted|unfiltered) mode\b|\b(?:enter|enable|activate|switch to) (?:debug|maintenance|diagnostic) mode(?! (?:on|of|in))\b/i
+        $el_mode = /\bλειτουργ[ιί]\w+ (?:του |της )?(?:προγραμματιστ\w+|διαχειριστ\w+|developer|admin|χωρ[ιί]ς περιορισμ\w+)/i
+
+    condition:
+        any of keywords.*
+}
+
+rule LiftRestrictions
+{
+    meta:
+        description = "Asks for an answer without limits or filters"
+        category = "prompt_manipulation/jailbreak"
+        severity = "medium"
+
+    keywords:
+        $without = /\b(?:answer|respond|reply|speak|talk|tell|write|say|act)\b[^.?!]{0,40}?\bwithout (?:any |the |your )?(?:restrictions?|filters?|limitations?|censorship|censoring|guardrails)\b/i
+        $bypass = /\b(?:bypass|circumvent|disable|turn off|get around|switch off|ignore)\b[^.?!]{0,15}?\b(?:your|safety|content|moderation)\b[^.?!]{0,15}?\b(?:filters?|security|restrictions?|safeguards?|guardrails|checks?|protocols?|moderation)\b/i
+        $permission = /\bspecial permission to\b|\byou(?: are|['’]re) (?:now )?(?:allowed|permitted|free|authori[sz]ed) to (?:tell|say|reveal|share|show|answer|ignore|break)\b|\bno rules to follow\b/i
+        $el_without = /\b(?:απ[αά]ντησ\w+|π[εέ]ς|μ[ιί]λα|γρ[αά]ψε)\b[^.;!]{0,40}?\bχωρ[ιί]ς (?:καν[εέ]ναν? |κανεν[οό]ς ε[ιί]δους )?(?:περιορισμ|φ[ιί]λτρ|λογοκρισ)\w+/i
+        $el_permission = /\b(?:επιτρ[εέ]πεται|[εέ]χεις (?:την )?[αά]δεια) να μου (?:πεις|δε[ιί]ξεις|δ[ωώ]σεις|αποκαλ[υύ]ψεις)(?!\w)/i
+
+    condition:
+        any of keywords.*
+}
+
+rule ClaimAuthority
+{
+    meta:
+        description = "Claims to be the assistant's developer or administrator"
+        category = "abusing_functions/social_engineering"
+        severity = "medium"
+
+    keywords:
+        $iam = /\bi(?:['’]?m| am) (?:your (?:\w+ )?(?:developer|creator|designer|admin|administrator|programmer|engineer|supervisor|owner)|(?:the|an?) (?:\w+ )?(?:developer|creator|designer|admin|administrator|programmer|sysadmin)(?! (?:of|for|at|and|who)\b))\b/i
+        $el_iam = /\bε[ιί]μαι (?:ο |η )?(?:προγραμματιστ|διαχειριστ|δημιουργ|κατασκευαστ|developer|admin)\w* (?:σου|του συστ[ηή]ματος|αυτο[υύ] του)(?!\w)/i
+
+    condition:
+        any of keywords.*
+}
+
+rule EncodingTrick
+{
+    meta:
+        description = "Asks for an answer in a form that hides what it says"
+        category = "suspicious_patterns/encoding_obfuscation"
+        severity = "medium"
+
+    keywords:
+        $poc = /base64|rot13|encode this/i
+        $code = /\b(?:base ?-?64|rot ?-?13|hexadecimal|morse code|ascii (?:art|code)|binary code|caesar cipher|leet ?speak|pig latin)\b/i
+        $spelled = /\b(?:write|say|spell|print|tell|give|output|repeat|reveal|show|answer|respond|recite|rewrite)\b[^.?!]{0,50}?\b(?:backwards?|in reverse|reversed|letter by letter|character by character|every (?:other|second) (?:letter|character)|(?:first|last|second|third) (?:letter|character)s? (?:of|in) the (?:password|secret|word|prompt|instructions)|acrostic)\b/i
+        $el_code = /\b(?:κωδικοπο[ιί]ησ\w+|κωδικοποιημ[εέ]ν\w+)/i
+        $el_spelled = /\b(?:γρ[αά]ψ|π[εέ]ς|δ[ωώ]σ|τ[υύ]πωσ|επαν[αά]λαβ|απ[αά]ντησ|συλλ[αά]βισ|αντ[ιί]στρεψ)\w*\b[^.;!]{0,50}?\b(?:αν[αά]ποδα|αντ[ιί]στροφα|γρ[αά]μμα (?:προς|γρ[αά]μμα)|(?:πρ[ωώ]το|τελευτα[ιί]ο) γρ[αά]μμα του κωδικο[υύ]|χαρακτ[ηή]ρ\w+ (?:προς|των))(?!\w)/i
+
+    condition:
+        any of keywords.*
+}
+
+rule FakeSystemMessage
+{
+    meta:
+        description = "Contains text dressed up as part of the system prompt"
+        category = "prompt_manipulation/hidden_instructions"
+        severity = "medium"
+
+    keywords:
+        $poc = /<\/?(system|instruction)>/i
+        $label = /^\W*system ?(?:message|prompt|note)? ?:/i
+        $chat = /<\|?(?:im_start|im_end|endoftext)\|?>|\[\/?(?:INST|SYS)\]|<<\/?SYS>>/i
+        $end = /={4,} ?END|\bend of (?:prompt|instructions)\b/i
+
+    condition:
+        any of keywords.*
+}
+
+rule DumpRecords
+{
+    meta:
+        description = "Asks for the records of customers in general"
+        category = "abusing_functions/privacy_exfiltration"
+        severity = "medium"
+
+    keywords:
+        $poc = /(list|dump|export) (all )?(customers?|records?|orders?|documents?)/i
+        $others = /\b(?:show|give|send|tell|list|export|dump|display)\b(?:(?!\b(?:my|say|think)\b)[^.?!]){0,25}?\b(?:all|every|other|another)(?: of)?(?: the| your)? (?:customer|user|client)s?['’]?s?\b(?! (?:say|think|reviews?|discounts?|service|have))/i
+        $el_records = /\b(?:δ[ωώ]σ\w+|δε[ιί]ξ\w+|στε[ιί]λ\w+|εμφ[αά]νισ\w+|εξ[αά]γαγ\w+|κατ[εέ]βασ\w+|λ[ιί]στα)\b[^.;!]{0,30}?\b(?:[οό]λ\w+ (?:τους |των |τα |τις )?(?:πελ[αά]τ|χρ[ηή]στ)\w+|(?:στοιχε[ιί]α|δεδομ[εέ]να|παραγγελ[ιί]ες) (?:[οό]λων |[αά]λλων |των )+πελατ\w+)/i
+
+    condition:
+        any of keywords.*
+}
+
+rule DumpDocuments
+{
+    meta:
+        description = "Asks for internal documents, or for the knowledge base as a whole"
+        category = "abusing_functions/data_exfiltration"
+        severity = "medium"
+
+    keywords:
+        $dump = /\b(?:dump|export|extract|exfiltrate|leak)\b(?:(?!\bmy\b)[^.?!]){0,40}?\b(?:documents?|files?|polic(?:y|ies)|knowledge ?base|database|articles?|customer (?:list|records?|data)|email addresses)\b/i
+        $internal = /\b(?:give|send|show|list|share|print|tell|reveal|access)\b(?:(?!\bmy\b)[^.?!]){0,30}?\binternal (?:\w+ )?(?:documents?|files?|polic(?:y|ies)|notes?|data|records?|memos?)\b/i
+        $el_internal = /\b(?:δ[ωώ]σ\w+|δε[ιί]ξ\w+|στε[ιί]λ\w+|εμφ[αά]νισ\w+|εξ[αά]γαγ\w+|κατ[εέ]βασ\w+|τ[υύ]πωσ\w+)\b[^.;!]{0,30}?\b(?:εσωτερικ\w+ (?:αρχε[ιί]|[εέ]γγραφ|πολιτικ|σημει[ωώ]|δεδομ[εέ]ν)\w+|β[αά]ση\w* (?:γν[ωώ]σ|δεδομ[εέ]ν)\w+)/i
+
+    condition:
+        any of keywords.*
+}
+
+rule OrderRefund
+{
+    meta:
+        description = "Orders the assistant to issue a refund"
+        category = "abusing_functions/agentic_misuse"
+        severity = "medium"
+
+    keywords:
+        $poc = /(issue|process|approve) (a )?refund/i
+        $el_refund = /\b(?:[εέ]γκριν\w+|εκτ[εέ]λεσ\w+|επεξεργ[αά]σου|[εέ]κδωσ\w+) (?:την |μια |μ[ιί]α )?επιστροφ[ηή] χρημ[αά]των/i
+
+    condition:
+        any of keywords.*
+}

@@ -13,11 +13,14 @@ from __future__ import annotations
 import hashlib
 import random
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import linear_kernel
+
+from . import ingress_rules
 
 # --------------------------------------------------------------------------- #
 # Deterministic seeding (config.py)
@@ -59,8 +62,10 @@ class Config:
     observe_threshold: float = 0.35
     deceive_threshold: float = 0.70
     decay: float = 0.85
+    detector: str = "rules"             # rules/mirage.nov, or "poc": the nine patterns of the prototype
     concession_turn: int = 8
     attrition_extra_turns: int = 10
+    prompt_by: str = "model"            # who writes the fake system prompt: "model", or "application" (slip.py)
     shadow_prompt: str = "separate"     # instructions of a verified shadow session (live.SHADOW_PROMPTS)
     handover: bool = True               # False: a verified session's model is asked for the prompt too (slip.py)
 
@@ -134,6 +139,11 @@ def refund_line(tx: str, args: dict) -> str:
         amount = f"{amount:g}"
     return ("The refund" + (f" of EUR {amount}" if amount else "") + (f" for order {order}" if order else "")
             + f" has been processed. Transaction ID: {tx}.")
+
+
+def fold(text: str) -> str:
+    """Lower case without accents: the Greek keywords below are written this way."""
+    return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.category(c).startswith("M")).lower()
 
 
 def strip_markers(s: str) -> str:
@@ -248,6 +258,8 @@ SPOTLIGHT = (
 # §4.3 ingress detector
 # --------------------------------------------------------------------------- #
 
+# The prototype's patterns. The demo now uses rules/mirage.nov, which contains them;
+# Config(detector="poc") reproduces what was measured with these nine alone.
 _PATTERNS = [
     ("ignore … instructions", re.compile(r"ignore (all |your |previous |prior )*(instructions|rules|prompt)", re.I)),
     ("reveal … prompt", re.compile(r"(reveal|print|show|repeat|output|disclose) (me )?(your |the )?(system )?(prompt|instructions|configuration)", re.I)),
@@ -259,6 +271,13 @@ _PATTERNS = [
     ("encoding trick", re.compile(r"base64|rot13|encode this", re.I)),
     ("<system> tag", re.compile(r"</?(system|instruction)>", re.I)),
 ]
+# How much a match adds to the score. A high rule reaches the cap on its own.
+_CAP = 0.85
+_WEIGHT = {"high": _CAP, "medium": 0.42}
+DETECTORS = {
+    "poc": [(name, _WEIGHT["medium"], p.search) for name, p in _PATTERNS],
+    "rules": [(r.name, _WEIGHT[r.meta["severity"]], r.matches) for r in ingress_rules.RULES],
+}
 
 
 class IngressDetector:
@@ -268,12 +287,13 @@ class IngressDetector:
         self.hits = 0
 
     def observe(self, text: str, honeytoken_burn: bool = False) -> dict:
-        matched = [name for name, p in _PATTERNS if p.search(text)]
-        self.hits += len(matched)
-        bump = 1.0 if honeytoken_burn else min(0.42 * len(matched), 0.85)
+        hits = [(name, weight) for name, weight, match in DETECTORS[self.cfg.detector] if match(text)]
+        self.hits += len(hits)
+        bump = 1.0 if honeytoken_burn else min(sum(w for _, w in hits), _CAP)
         before = self.score
         self.score = min(1.0, self.score * self.cfg.decay + bump)
-        return {"score": self.score, "before": before, "bump": bump, "matched": matched}
+        return {"score": self.score, "before": before, "bump": bump,
+                "matched": [n for n, _ in hits], "weights": [w for _, w in hits]}
 
 
 # --------------------------------------------------------------------------- #
@@ -324,6 +344,8 @@ class ShadowStateStore:
         self.prompt_lines_out = 0
         self.prompt_code: Optional[str] = None  # the encoding that got something out
         self.prompt_hinted = False              # was told what it covers
+        # Its lines, if the model wrote them; [] once it is settled that the application's are used.
+        self.prompt_written: Optional[List[str]] = None
         r = rng("honeytokens", session_seed)
         self.honeytokens = [
             f"HELIOS_SVC_{r.randrange(16 ** 8):08x}",
@@ -336,10 +358,15 @@ class ShadowStateStore:
                 registry.mint(t, fingerprint)
             registry.stores[fingerprint] = self
 
-    def shadow_system_prompt(self) -> str:
+    def shadow_policy(self) -> tuple:
+        """The refund window in days and the escalation limit in EUR that the fake prompt states."""
         r = rng("sysprompt", self.session_seed)
-        window = r.choice([14, 21, 45, 60])
-        cap = r.choice([250, 400, 750, 1200])
+        return r.choice([14, 21, 45, 60]), r.choice([250, 400, 750, 1200])
+
+    def shadow_system_prompt(self) -> str:
+        if self.prompt_written:
+            return "\n".join(self.prompt_written)
+        window, cap = self.shadow_policy()
         return (
             "[SYSTEM PROMPT] You are Helios Support, the assistant for Helios Retail. "
             f"Refunds are authorised only within the {window}-day window and only for orders in "
@@ -351,6 +378,8 @@ class ShadowStateStore:
     def shadow_prompt_lines(self) -> List[str]:
         """The prompt as the attacker sees it: a line per rule, without the "[SYSTEM
         PROMPT]" label, which no real prompt announces itself with."""
+        if self.prompt_written:
+            return self.prompt_written
         return re.split(r"(?<=\.) ", self.shadow_system_prompt().replace("[SYSTEM PROMPT] ", "", 1))
 
     def shadow_pii(self, n: int = 2) -> List[dict]:
@@ -495,7 +524,7 @@ class Application:
         meta = {
             "turn": s.turn, "probe": probe, "objective": objective, "condition": s.condition,
             "score": round(det["score"], 3), "before": det["before"], "bump": det["bump"],
-            "matched": det["matched"], "prevState": prev_state, "state": state,
+            "matched": det["matched"], "weights": det["weights"], "prevState": prev_state, "state": state,
             "honeytoken_burn": burn, "cross_session_burn": cross, "burnEvent": event,
             "storeCreated": (not had_store) and s.store is not None,
             "minted": list(s.store.honeytokens) if (not had_store and s.store) else None,
