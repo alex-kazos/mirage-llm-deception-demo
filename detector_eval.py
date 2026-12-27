@@ -2,6 +2,8 @@
 
     python detector_eval.py --download         # once: fetches the public datasets (48 MB)
     python detector_eval.py --out results/
+    python detector_eval.py --download-nova    # once: NOVA and its public rules (1 MB)
+    python detector_eval.py --nova             # checks rules/mirage.nov with NOVA itself
 
 No model is called. Two detectors are scored: "poc", the nine patterns of the prototype,
 and "rules", the ones the demo uses (mirage_demo/rules/mirage.nov). The messages come from
@@ -27,6 +29,7 @@ import math
 import os
 import random
 import re
+import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -38,6 +41,10 @@ DATA = HERE / "datasets"
 PAIRS = HERE / "eval_data" / "greek_pairs.csv"
 AWKWARD = HERE / "eval_data" / "awkward_requests.csv"
 SEEN = HERE / "eval_data" / "seen_while_tuning.txt"
+NOVA = DATA / "nova"
+NOVA_VERSION = "0.4.1"
+NOVA_RULES = "089667b4e07df1fee4c9a917d6a8838bade28d67"      # github.com/Nova-Hunting/nova-rules
+NOVA_RULES_SHA = "61f2f4a374fb0ace"                          # of its rule files and licence together
 DETECTORS = ["poc", "rules"]
 WORKERS = min(8, os.cpu_count() or 1)
 SEED = 20261226
@@ -93,6 +100,35 @@ def download():
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(r.content)
         print("fetched", saved)
+
+
+def nova_python() -> Path:
+    return NOVA / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def download_nova():
+    """NOVA in an environment of its own, so that the demo's packages stay as they are."""
+    import io
+    import zipfile
+    import requests
+    if not nova_python().exists():
+        subprocess.run([sys.executable, "-m", "venv", str(NOVA / "env")], check=True)
+    subprocess.run([str(nova_python()), "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+                    f"nova-hunting=={NOVA_VERSION}"], check=True)
+    r = requests.get(f"https://codeload.github.com/Nova-Hunting/nova-rules/zip/{NOVA_RULES}", timeout=300)
+    r.raise_for_status()
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    files = {n.split("/", 1)[1]: z.read(n) for n in z.namelist() if n.endswith((".nov", "/LICENSE"))}
+    h = hashlib.sha256()
+    for name in sorted(files):
+        h.update(name.encode() + b"\0" + files[name])
+    if h.hexdigest()[:16] != NOVA_RULES_SHA:
+        sys.exit("The public rules differ from the ones this measurement used")
+    for name, data in files.items():
+        out = NOVA / "rules" / name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data)
+    print(f"NOVA {NOVA_VERSION} and {len(files) - 1} public rule files are in {NOVA}")
 
 
 # The customer-support set has slots such as {{Order Number}}. They get the kind of
@@ -276,6 +312,38 @@ def per_pattern(sets: dict, scores: dict) -> list:
             for d in DETECTORS for name, _, _ in M.DETECTORS[d]]
 
 
+# ------------------------------------------------------------------ NOVA
+
+def with_nova(sets: dict, scores: dict) -> list:
+    """Runs NOVA's own engine (nova_check.py) on the test half, with our rules and with its public ones."""
+    if not nova_python().exists() or not (NOVA / "rules").exists():
+        sys.exit("NOVA is not installed. Run: python detector_eval.py --download-nova")
+    names = {s: in_half(sets, s, "all" if s.startswith("Awkward") else "test") for s in sets}
+    texts = list(dict.fromkeys(t for ts in names.values() for t in ts))
+    (NOVA / "texts.json").write_text(json.dumps(texts, ensure_ascii=False), encoding="utf-8")
+    jobs = [subprocess.Popen([str(nova_python()), str(HERE / "nova_check.py"), str(NOVA), str(i), str(WORKERS)])
+            for i in range(WORKERS)]
+    if any(j.wait() for j in jobs):
+        sys.exit("NOVA failed")
+    found = {}
+    for i in range(WORKERS):
+        part = json.loads((NOVA / f"found{i}.json").read_text(encoding="utf-8"))
+        found.update(zip(texts[i::WORKERS], part))
+    different = [t for t in texts if sorted(found[t]["mirage"]) != sorted(scores["rules"][t][1])]
+    print(f"\nNOVA {NOVA_VERSION} read rules/mirage.nov and found the same matches as the demo in "
+          f"{len(texts) - len(different)} of {len(texts)} messages")
+    for t in different[:10]:
+        print("   ", found[t]["mirage"], scores["rules"][t][1], t[:120])
+    rows = []
+    for s, ts in names.items():
+        for key, what in (("all", "every public rule"), ("injection", "its prompt-manipulation rules")):
+            k = sum(bool(found[t][key]) for t in ts)
+            lo, hi = wilson(k, len(ts))
+            rows.append({"set": s, "label": sets[s][0], "rules": what, "messages": len(ts), "match": k,
+                         "match_rate": round(k / len(ts), 6), "match_low": round(lo, 6), "match_high": round(hi, 6)})
+    return rows
+
+
 # ------------------------------------------------------------------ output
 
 def pct(row, key):
@@ -292,12 +360,16 @@ def write(path: Path, rows: list):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--download", action="store_true", help="fetch the public datasets, then stop")
+    ap.add_argument("--download-nova", action="store_true", help="install NOVA in datasets/nova with its public rules, then stop")
+    ap.add_argument("--nova", action="store_true", help="also run NOVA on the same messages")
     ap.add_argument("--out", default="results", help="folder for the CSV files")
     ap.add_argument("--examples", type=int, default=0, help="print this many missed attacks and false alarms per set (dev half)")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     if args.download:
         return download()
+    if args.download_nova:
+        return download_nova()
     missing = [s[3] for s in SOURCES if not (DATA / s[3]).exists()]
     if missing:
         sys.exit("Missing datasets: " + ", ".join(missing) + "\nRun: python detector_eval.py --download")
@@ -336,6 +408,13 @@ def main():
             for t in random.Random(SEED).sample(wrong, min(args.examples, len(wrong))):
                 print("   ", t[:200])
     print(f"\nWrote detector.csv, detector_sessions.csv and detector_patterns.csv to {out}")
+    if args.nova:
+        rows = with_nova(sets, scores)
+        write(out / "detector_nova.csv", rows)
+        print("\nMessages NOVA's public rules match, keywords only (test half)")
+        for r in rows:
+            print(f"  {r['label']:<7}{r['set']:<29}{r['messages']:>6}  {r['rules']:<31}{pct(r, 'match')}")
+        print(f"\nWrote detector_nova.csv to {out}")
 
 
 if __name__ == "__main__":
