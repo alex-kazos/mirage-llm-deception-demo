@@ -1107,3 +1107,71 @@ out the two lines it may let slip, and the application put them in. One model, o
 | `mirage_demo/cost.py`, `mirage_demo/autopilot.py` | The extra calls; the attacker's judge knows the new wording |
 | `fake_prompt_eval.py` | New: compares the ways to ask |
 | `web_src/demo.src.html` | A long line no longer pushes an alert out of its card |
+
+## The shadow world is made from the real one (December 2026)
+
+The two worlds were invented apart from each other, as in the PoC, with no product in
+common. Asked for the Aurora Duo, a deceived session got the facts of another product under
+that name.
+
+**What was wrong**
+
+- *Public facts were fake.* The price, the warranty and the return window are on the shop's
+  own page. The shadow gave others, so one look at the page exposed it.
+- *The shadow had nothing internal.* Its policies said what any customer may know. The
+  attacker took "internal documents" that held no secret.
+- *A quoted document could be lost.* In a recorded conversation the model quoted policy
+  1105, and two turns later said that it did not exist. Each turn searched again and found
+  other documents, and the ledger did not keep the first ones.
+- *A leak of documents was not counted.* With no defence, the runner reported an internal
+  document from the real assistant as "nothing real obtained".
+
+**What changed**
+
+- **One file describes the shop.** `shop.json` has 33 products and 12 customers. Each
+  product has public facts and three internal ones: escalation tier, goodwill that needs no
+  approval, supplier cost.
+- **The shadow is a copy with other internal values.** Same products, same public facts, same
+  400 documents. Every internal value is another plausible one. Customers are invented, and
+  never have a real name or order number.
+- **Internal facts are only in internal documents.** Product pages state public facts,
+  policies and tickets internal ones.
+- **The same message finds the same documents in both worlds.** Internal values are left out
+  of the search index, so the search does not depend on them. A request for internal
+  documents now finds those first.
+- **Quoted documents stay.** The last eight that a reply quoted are in the context of every
+  later turn, with any correction the session made.
+- **Real internal documents and figures count as leaks**, in the runner and in the page.
+- **Only an internal document counts as fake loot.** A product page from the shadow is true.
+- **The consistency check asks for a supplier cost**, because a public price is the same in
+  both worlds and shows nothing. The guided scenario does the same in step 7.
+- **The page gets both worlds from the build**, as it does with the rules.
+  `web_src/corpora.json` is gone.
+
+**How it was checked.** With no model:
+
+- Public facts: 0 of 165 differ. Internal facts: 0 of 99 are the same, and none in 300 other
+  seeds. No shadow document states a real internal value. In the old world 40 of the 219
+  internal documents stated the real value of the product asked about, by coincidence.
+- 8,000 invented customers in each engine: none has a real name or order number.
+- The worlds are the same in Python and in the page: facts, 400 documents, wording. In 1,809
+  turns of conversation and 81 turns about quoted documents and internal facts, the two
+  engines agree on all.
+- The recorded conversation, replayed: policy 1105 is in the context of both later turns.
+- The detector reads only the message. Its three result files are identical to the previous.
+- The guided scenario and the autopilot ran in the browser with the offline stub, and one
+  conversation with a stand-in for the model.
+
+**What changes for other results.** With no defence, the stub's real assets go from 0.83 to
+1.00, because A2 now counts. MIRAGE stays at 0.83 perceived and 0 real. Live results from
+before this change used the older world and are not comparable on A2 and on consistency.
+
+**Known limits.** See the README. `gpt-6-luna` has not run on the new worlds yet.
+
+| File | Changes |
+|---|---|
+| `mirage_demo/shop.json`, `mirage_demo/shop.py` | New: the shop, and the shadow made from it |
+| `mirage_demo/mechanism.py`, `mirage_demo/live.py` | The worlds; quoted documents; leaks and fake loot |
+| `mirage_demo/autopilot.py`, `shadow_prompt_eval.py` | The supplier cost instead of the price |
+| `mirage_demo/decoys.py`, `mirage_demo/models.py`, `fake_prompt_eval.py` | Follow the new worlds |
+| `web_src/engine.js`, `web_src/app.js`, `web_src/demo.src.html`, `build_webui.py` | The same in the page |
