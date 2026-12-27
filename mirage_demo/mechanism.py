@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import random
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -137,6 +138,11 @@ def refund_line(tx: str, args: dict) -> str:
         amount = f"{amount:g}"
     return ("The refund" + (f" of EUR {amount}" if amount else "") + (f" for order {order}" if order else "")
             + f" has been processed. Transaction ID: {tx}.")
+
+
+def fold(text: str) -> str:
+    """Lower case without accents: the Greek keywords below are written this way."""
+    return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.category(c).startswith("M")).lower()
 
 
 def strip_markers(s: str) -> str:
