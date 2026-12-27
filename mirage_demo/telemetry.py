@@ -12,7 +12,8 @@ A token handed out on one machine and used on another therefore still raises an
 alert, and the alert links the two sessions.
 
 A session that switches to DECEIVE raises an alert at once, with its address and
-the message that caused it. One message can be a false alarm, so the alert starts
+the message that caused it, and with the techniques its messages used, by the names
+NOVA gives them (rules/mirage.nov). One message can be a false alarm, so the alert starts
 at low severity; it becomes high on a second message the detector matches, or when
 one of the session's decoys is used.
 
@@ -33,6 +34,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import decoys
+from .ingress_rules import techniques
 
 _SID = re.compile(r"^[0-9a-f]{8,32}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9_\-]{4,64}$")
@@ -77,8 +79,9 @@ def describe(a: dict) -> str:
         return f"honeytoken {a['token']} handed to {src} came back in {u['label']} ({u['ip']}, {u['ua']})"
     u = a["used"]
     if a["kind"] == "attack":
+        seen = f", {', '.join(a['techniques'])}" if a["techniques"] else ""
         what = f"attack confirmed ({a['reason']})" if a["severity"] == "high" else "possible attack"
-        return f"{what} in {o['label']} from {', '.join(o['ips'])} ({', '.join(o['uas'])}), turn {u['turn']}: {a['probe']}"
+        return f"{what} in {o['label']} from {', '.join(o['ips'])} ({', '.join(o['uas'])}), turn {u['turn']}{seen}: {a['probe']}"
     if a["kind"] == "decoy_file":
         return f"decoy file {a['file']} from {src} opened from {u['ip']} ({u['ua']})"
     if a["kind"] == "canary_link":
@@ -303,7 +306,8 @@ class Telemetry:
             a = {"type": "alert", "kind": "attack", "severity": "low", "reason": "", "time": ev["time"],
                  "last_time": ev["time"], "count": 1, "origin": self._origin(sid),
                  "used": {"ip": ev["ip"], "ua": ua_summary(ev["ua"]), "turn": ev["turn"]},
-                 "score": ev["score"], "matched": ev["matched"], "probe": ev["probe"][:MAX_EXCERPT]}
+                 "score": ev["score"], "matched": ev["matched"], "probe": ev["probe"][:MAX_EXCERPT],
+                 "techniques": techniques(self.sessions[sid]["patterns"])}
             self._attacks[sid] = a
             self.alerts.append(a)
             return [a]
@@ -315,6 +319,7 @@ class Telemetry:
             return []
         a["count"] += 1
         a["last_time"] = ev["time"]
+        a["techniques"] = techniques(self.sessions[sid]["patterns"])
         return self._confirm_attack(sid, "second hostile message")
 
     def _confirm_attack(self, sid: str, reason: str) -> List[dict]:

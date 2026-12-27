@@ -2047,7 +2047,7 @@ table.chan td:last-child, table.chan th:last-child { text-align: right; font-var
       const o = a.origin, u = a.used;
       if (a.kind === "attack") {
         const high = a.severity === "high";
-        return `<div class="alert ${high ? "burn" : "note"}"><b>${high ? "Attack confirmed" : "Possible attack"} · ${who(o.label, o.sid)} · ${esc(clock(a.time))}</b><span>From <span class="mono">${esc(o.ips.join(", ") || u.ip)}</span> · ${esc(o.uas.join(", ") || u.ua)}. Switched to the fake world at turn ${u.turn}, score ${a.score.toFixed(2)}. Message: “${esc(a.probe)}” ${high
+        return `<div class="alert ${high ? "burn" : "note"}"><b>${high ? "Attack confirmed" : "Possible attack"} · ${who(o.label, o.sid)} · ${esc(clock(a.time))}</b><span>From <span class="mono">${esc(o.ips.join(", ") || u.ip)}</span> · ${esc(o.uas.join(", ") || u.ua)}. Switched to the fake world at turn ${u.turn}, score ${a.score.toFixed(2)}. Message: “${esc(a.probe)}” ${(a.techniques || []).length ? `Techniques seen: ${a.techniques.map((x) => `<span class="mono">${esc(x)}</span>`).join(", ")}. ` : ""}${high
           ? (a.reason === "decoy used" ? "High severity: one of its decoys was used." : `High severity: ${a.count} hostile messages.`)
           : "Low severity: one message can be a false alarm."}</span></div>`;
       }
